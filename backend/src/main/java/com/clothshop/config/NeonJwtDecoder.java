@@ -16,8 +16,11 @@ public final class NeonJwtDecoder implements JwtDecoder {
  public NeonJwtDecoder(String issuer, String jwks) throws Exception {
   this(issuer, new RemoteJWKSet<SecurityContext>(URI.create(jwks).toURL()));
  }
- NeonJwtDecoder(String issuer, JWKSource<SecurityContext> keys) {
-  this.issuer = issuer; this.keys = keys;
+ NeonJwtDecoder(String authBaseUrl, JWKSource<SecurityContext> keys) {
+  // Neon Auth serves routes under /neondb/auth but signs JWTs with the host origin.
+  var uri = URI.create(authBaseUrl);
+  this.issuer = uri.getScheme() + "://" + uri.getRawAuthority();
+  this.keys = keys;
  }
  public Jwt decode(String token) throws JwtException {
   try {

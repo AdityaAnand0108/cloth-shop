@@ -12,8 +12,9 @@ import static org.assertj.core.api.Assertions.*;
 class NeonJwtDecoderTest {
  @Test void verifiesSignatureIssuerExpiryAndSubject() throws Exception {
   var key = new OctetKeyPairGenerator(Curve.Ed25519).keyID("test").generate();
-  var decoder = new NeonJwtDecoder("https://auth.test", new ImmutableJWKSet<>(new JWKSet(key.toPublicJWK())));
+  var decoder = new NeonJwtDecoder("https://auth.test/neondb/auth", new ImmutableJWKSet<>(new JWKSet(key.toPublicJWK())));
   assertThat(decoder.decode(token(key,"https://auth.test",120,"owner")).getSubject()).isEqualTo("owner");
+  assertThatThrownBy(() -> decoder.decode(token(key,"https://auth.test/neondb/auth",120,"owner"))).isInstanceOf(BadJwtException.class);
   assertThatThrownBy(() -> decoder.decode(token(key,"https://other.test",120,"owner"))).isInstanceOf(BadJwtException.class);
   assertThatThrownBy(() -> decoder.decode(token(key,"https://auth.test",-120,"owner"))).isInstanceOf(BadJwtException.class);
   assertThatThrownBy(() -> decoder.decode(token(key,"https://auth.test",120,null))).isInstanceOf(BadJwtException.class);
