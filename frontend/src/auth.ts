@@ -8,6 +8,13 @@ if (!authUrl) {
 
 const authAdapter = BetterAuthReactAdapter()(authUrl)
 
-// The client provides signed access tokens for the protected Spring API.
 export const authClient = authAdapter.getBetterAuthInstance()
-export const getAccessToken = () => authAdapter.getJWTToken(false)
+
+// Neon SDK 0.6.0-beta maps /token to its get-session cache. Bypass that cache
+// so the API receives the signed JWT, not the opaque Better Auth session token.
+export async function getAccessToken(): Promise<string | null> {
+  const { data, error } = await authClient.$fetch<{ token: string }>('/token', {
+    headers: { 'X-Force-Fetch': 'true' },
+  })
+  return error ? null : data?.token ?? null
+}
