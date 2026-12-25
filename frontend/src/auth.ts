@@ -10,3 +10,4 @@ const authAdapter = BetterAuthReactAdapter()(authUrl)
 
 // The client provides signed access tokens for the protected Spring API.
 export const authClient = authAdapter.getBetterAuthInstance()
+export const getAccessToken = () => authAdapter.getJWTToken(false)
