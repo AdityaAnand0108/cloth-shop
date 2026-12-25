@@ -67,15 +67,35 @@ In Render → the `bflex-api` service → Environment, change
 `APP_CORS_ALLOWED_ORIGINS` to the exact Cloudflare Pages origin, for example
 `https://bflex-cloth-shop.pages.dev` (no trailing slash). Save and redeploy.
 
-The website uses Neon Auth for its sign-in page. The Spring API endpoints are public
-and do not require a bearer token. Anyone who can reach the API can read or change
-shop data. `APP_CORS_ALLOWED_ORIGINS` controls browser cross-origin access; it does not
-authenticate API callers.
+The API requires a verified Neon token and an active OWNER record in public.staff.
+Only /health is public. There is no signup or staff creation UI.
+
+Set these backend environment variables before deploying this version.
+- NEON_AUTH_BASE_URL must equal the token issuer from your existing Neon Auth branch.
+- NEON_AUTH_JWKS_URL must equal the branch's published JWKS URL (available in Neon Auth settings).
+- DB_URL, DB_USER and DB_PASSWORD must connect to that same branch with migration V12 applied.
+
+Keep VITE_NEON_AUTH_URL pointing at that branch in the frontend. Register the frontend
+origin as a trusted domain in Neon Auth. Deploy the backend and frontend together.
+Missing authentication configuration prevents backend startup.
 
 ## Local development
 
-The API is public in local development too. `frontend/vite.config.ts` continues to
-proxy `/api` to the local backend; leave `VITE_API_BASE_URL` unset when running locally.
+Authentication is required locally too. The Vite proxy continues to forward /api.
+Use the same branch's Auth configuration and an explicitly linked active OWNER.
+
+## Verification after deployment
+
+Check signed-out API requests return 401, signed-in accounts without an active OWNER
+link return 403, and your Owner can browse and save. Sign out and reload to check the
+login page returns. Inspect audit_event for mutation attempts and response status.
+Audit records contain request metadata, not before/after field values. An unfinished
+attempt uses status 0. Existing JWTs may remain valid until expiration after logout.
+Disable a staff row to remove shop access immediately.
+
+Removing signup UI does not disable the hosted Auth signup endpoint. Accounts created
+there cannot access shop APIs without an active OWNER staff link. No user management
+endpoint is exposed by this application.
 
 ## Before using real shop records
 

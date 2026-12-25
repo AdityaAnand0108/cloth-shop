@@ -1,4 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { authClient } from './auth'
+import { LoginPage } from './features/auth/LoginPage'
+import { api } from './api/client'
 import type { ArticleFilters, Bill } from './api/types'
 import { AddArticlePage } from './features/articles/AddArticlePage'
 import { ArticleDetailPage } from './features/articles/ArticleDetailPage'
@@ -33,10 +36,28 @@ type View =
   | { name: 'return'; saleId: number }
 
 export default function App() {
-  return <CartProvider><Shell /></CartProvider>
+  const { data: session, isPending } = authClient.useSession()
+  const [access, setAccess] = useState<'loading' | 'allowed' | 'denied'>('loading')
+  useEffect(() => {
+    let live = true
+    setAccess('loading')
+    if (session) api.lookups().then(() => { if (live) setAccess('allowed') })
+      .catch(() => { if (live) setAccess('denied') })
+    return () => { live = false }
+  }, [session?.user.id])
+  useEffect(() => {
+    const deny = () => setAccess('denied')
+    window.addEventListener('shop-access-denied', deny)
+    return () => window.removeEventListener('shop-access-denied', deny)
+  }, [])
+  if (isPending) return <p>Checking your session�</p>
+  if (!session) return <LoginPage />
+  if (access === 'loading') return <p>Checking shop access�</p>
+  if (access === 'denied') return <main className="page"><h1>Shop access unavailable</h1><p>Your account must be an active shop owner. Check your connection or sign in again.</p><button onClick={() => location.reload()}>Retry</button><button onClick={() => void authClient.signOut()}>Sign out</button></main>
+  return <CartProvider><Shell userName={session.user.name} /></CartProvider>
 }
 
-function Shell() {
+function Shell({ userName }: { userName: string }) {
   const [view, setView] = useState<View>({ name: 'dashboard' })
   // Held here so it survives opening an article and coming back.
   const [filters, setFilters] = useState<ArticleFilters>(NO_FILTERS)
@@ -107,7 +128,7 @@ function Shell() {
       default:
         return (
           <DashboardPage
-            userName="Staff"
+            userName={userName}
             onAdd={() => setView({ name: 'add-article' })}
             onViewArticles={toArticles}
             onOpenCart={toCart}
@@ -139,7 +160,7 @@ function Shell() {
           <button type="button" className={view.name === 'cart' || view.name === 'bill' ? 'active' : ''} onClick={toCart}><span aria-hidden="true">▱</span>Sales cart</button>
           <button type="button" className={view.name === 'customers' ? 'active' : ''} onClick={() => setView({ name: 'customers' })}><span aria-hidden="true">♙</span>Customers</button>
           <button type="button" className={view.name === 'bills' ? 'active' : ''} onClick={() => setView({ name: 'bills' })}><span aria-hidden="true">▣</span>All bills</button>
-          <div className="app-nav-label">Data tools</div>
+          <button type="button" onClick={() => void authClient.signOut()}>Sign out</button><div className="app-nav-label">Data tools</div>
           <button type="button" className={view.name === 'import' && view.kind === 'inventory' ? 'active' : ''} onClick={() => setView({ name: 'import', kind: 'inventory' })}><span aria-hidden="true">⇧</span>Import inventory</button>
           <button type="button" className={view.name === 'import' && view.kind === 'sales' ? 'active' : ''} onClick={() => setView({ name: 'import', kind: 'sales' })}><span aria-hidden="true">⇧</span>Import sales</button>
         </nav>

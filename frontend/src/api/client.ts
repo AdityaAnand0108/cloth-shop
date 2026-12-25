@@ -1,3 +1,4 @@
+import { authClient } from '../auth'
 import type {
   AddArticleBatchRequest, AddArticleBatchResponse, AddArticleRequest, AddArticleResponse, ApiError, ArticleDetail, ArticleFilters,
   ArticleListItem, ArticleSearchSummary, Bill, CartArticle, CheckoutRequest, DaySummary, DashboardReport, LookupItem,
@@ -15,15 +16,22 @@ export class HttpError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = await authClient.token()
+  if (token.error || !token.data?.token) {
+    window.dispatchEvent(new Event('shop-access-denied'))
+    throw new Error('Please sign in again.')
+  }
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      Authorization: `Bearer ${token.data.token}`,
       ...(init?.headers ?? {}),
     },
   })
 
   if (!res.ok) {
+    if (res.status === 401 || res.status === 403) window.dispatchEvent(new Event('shop-access-denied'))
     let body: ApiError
     try {
       body = await res.json()

@@ -8,6 +8,5 @@ if (!authUrl) {
 
 const authAdapter = BetterAuthReactAdapter()(authUrl)
 
-// The React adapter handles the sign-in UI. The Spring API is public, so API
-// requests do not need a Neon Auth token.
+// The client provides signed access tokens for the protected Spring API.
 export const authClient = authAdapter.getBetterAuthInstance()
