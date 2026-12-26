@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { api } from '../../api/client'
-import type { DashboardReport, DaySummary } from '../../api/types'
+import type { BillSummary, DashboardReport, StockAlertKind } from '../../api/types'
 import { useCart } from '../cart/CartContext'
-import { qty, rupees, time } from '../../money'
+import { qty, rupees, dateTime } from '../../money'
 
 type Props = {
   userName: string
@@ -13,10 +13,10 @@ type Props = {
   onViewArticles: () => void
   onOpenCart: () => void
   onOpenBill: (billId: number) => void
-  onImportInventory: () => void
-  onImportSales: () => void
+  onViewBills: (from: string, to: string) => void
   onReceiveStock: () => void
-  onCustomers: () => void
+  onRestockArticle: (variantId: number) => void
+  onViewStockAlerts: (kind: StockAlertKind) => void
   onOpenArticle: (variantId: number) => void
 }
 
@@ -29,9 +29,9 @@ function shopToday() {
 }
 
 function daysBefore(date: string, days: number) {
-  const parsed = new Date(`${date}T12:00:00+05:30`)
-  parsed.setDate(parsed.getDate() - days)
-  return parsed.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+  const parsed = new Date(`${date}T00:00:00Z`)
+  parsed.setUTCDate(parsed.getUTCDate() - days)
+  return parsed.toISOString().slice(0, 10)
 }
 
 function displayDate(date: string) {
@@ -60,24 +60,26 @@ function DatePicker({ label, value, min, max, onChange }: {
 }
 
 export function DashboardPage({ userName, userImage, onSignOut, onAdd, onViewArticles, onOpenCart, onOpenBill,
-  onImportInventory, onImportSales, onReceiveStock, onCustomers, onOpenArticle }: Props) {
+  onViewBills, onReceiveStock, onRestockArticle, onViewStockAlerts, onOpenArticle }: Props) {
   const cart = useCart()
   const [report, setReport] = useState<DashboardReport | null>(null)
-  const [day, setDay] = useState<DaySummary | null>(null)
   const [today] = useState(shopToday)
   const [from, setFrom] = useState(shopToday)
   const [to, setTo] = useState(shopToday)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [exporting, setExporting] = useState(false)
+  const [stockView, setStockView] = useState<'out' | 'low'>('out')
+  const [showAllSlow, setShowAllSlow] = useState(false)
+  const [loadedAt, setLoadedAt] = useState<Date | null>(null)
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    Promise.all([api.dashboardReport(from, to), api.day(to)])
-      .then(([analytics, bills]) => {
+    api.dashboardReport(from, to)
+      .then(analytics => {
         if (cancelled) return
-        setReport(analytics); setDay(bills); setError(null)
+        setReport(analytics); setLoadedAt(new Date()); setError(null)
       })
       .catch((e: Error) => {
         if (!cancelled) {
@@ -94,6 +96,9 @@ export function DashboardPage({ userName, userImage, onSignOut, onAdd, onViewArt
   const range = (days: number) => { setFrom(daysBefore(today, days - 1)); setTo(today) }
   const maxPayment = Math.max(1, ...(report?.paymentBreakdown.map(x => x.total) ?? [1]))
   const topQuantity = Math.max(1, ...(report?.topSellers.map(x => x.quantity) ?? [1]))
+  const trend = report ? trendDays(report) : []
+  const peakTrend = Math.max(1, ...(report?.salesTrend.map(x => x.netSales) ?? [1]))
+  const trendLabelEvery = Math.max(1, Math.ceil(trend.length / 7))
 
   async function exportWorkbook() {
     if (!report) return
@@ -113,6 +118,15 @@ export function DashboardPage({ userName, userImage, onSignOut, onAdd, onViewArt
         total = result.totalElements
       } while (inventory.length < total)
 
+      const bills: BillSummary[] = []
+      let billPage = 0
+      let billTotal = 0
+      do {
+        const result = await api.allBills('', billPage++, 100, report.from, report.to)
+        bills.push(...result.content)
+        billTotal = result.totalElements
+      } while (bills.length < billTotal)
+
       const workbook = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
         ['Store report', 'BFlex'], ['From', report.from], ['To', report.to],
@@ -124,10 +138,12 @@ export function DashboardPage({ userName, userImage, onSignOut, onAdd, onViewArt
       ]), 'Overview')
       XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(inventory), 'Inventory')
       XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(report.lowStock), 'Low stock')
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(report.outOfStock), 'Out of stock')
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(report.salesTrend), 'Sales trend')
       XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(report.topSellers), 'Top sellers')
       XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(report.slowMovers), 'Slow movers')
       XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(report.paymentBreakdown), 'Payments')
-      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(day?.bills ?? []), `Bills ${to}`)
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(bills), 'Bills in period')
       XLSX.writeFile(workbook, `bflex-shop-report-${to}.xlsx`)
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not prepare the report workbook.') }
     finally { setExporting(false) }
@@ -136,7 +152,7 @@ export function DashboardPage({ userName, userImage, onSignOut, onAdd, onViewArt
   return (
     <div className="page dashboard-page">
       <header className="page-head dashboard-head">
-        <div><h1>BFlex</h1><p className="muted">Shop performance and today’s next actions</p></div>
+        <div><h1>Overview</h1><p className="muted">Sales, stock, and the next actions for your shop</p></div>
         <div className="dashboard-tools">
         <div className="dashboard-range">
           <div className="segmented" aria-label="Report range">
@@ -156,78 +172,77 @@ export function DashboardPage({ userName, userImage, onSignOut, onAdd, onViewArt
         </div>
       </header>
 
-      <section className="card">
+      <section className="dashboard-action-card" aria-label="Quick actions">
         <div className="actions dashboard-actions">
           <button type="button" className="primary big" onClick={onViewArticles}>Sell — find an article</button>
           {cart.count > 0 && <button type="button" onClick={onOpenCart}>Cart ({cart.count})</button>}
           <button type="button" onClick={onReceiveStock}>Receive stock</button>
           <button type="button" onClick={onAdd}>Add article</button>
-          <button type="button" onClick={onCustomers}>Customers</button>
-          <button type="button" onClick={() => void exportWorkbook()} disabled={exporting || !report}>{exporting ? 'Preparing export…' : 'Export report'}</button>
-          <button type="button" onClick={onImportInventory}>Import inventory</button>
-          <button type="button" onClick={onImportSales}>Import sales</button>
         </div>
       </section>
 
       {error && <div className="banner err">Could not load this report: {error}</div>}
+      {loading && report && <div className="banner dashboard-updating" role="status">Updating report for {displayDate(from)} – {displayDate(to)}… Displaying the last loaded figures until it finishes.</div>}
+      {error && report && <div className="banner dashboard-updating" role="status">Figures below are from the last successful load: {displayDate(report.from)} – {displayDate(report.to)}.</div>}
       {loading && !report && <section className="card"><p className="muted">Loading shop overview…</p></section>}
       {report && (
         <>
           <section className="card dashboard-section">
-            <div className="list-head sales-overview-head"><div><h2 className="section-title">Sales overview</h2><span className="date-chip">{report.from === report.to ? displayDate(report.to) : `${displayDate(report.from)} – ${displayDate(report.to)}`}</span></div><span className="muted small">{qty(report.sales.billCount)} bills · {qty(report.sales.returnCount)} returns</span></div>
-            <div className="stats dashboard-stats">
-              <Stat label="Net sales" value={rupees(report.sales.takings)} strong />
-              <Stat label="Estimated profit" value={rupees(report.sales.profit)} tone={report.sales.profit >= 0 ? 'ok' : 'bad'} hint={report.sales.estimatedProfitBills ? `${report.sales.estimatedProfitBills} bill(s) use estimated cost` : 'Cost recorded at sale'} />
-              <Stat label="Bills" value={qty(report.sales.billCount)} />
-              <Stat label="Pieces sold" value={qty(report.sales.itemCount)} />
-              <Stat label="Average bill" value={rupees(report.sales.billCount ? report.sales.takings / report.sales.billCount : 0)} />
-              <Stat label="Discounts given" value={rupees(report.sales.discountGiven)} />
+            <div className="list-head sales-overview-head"><div><h2 className="section-title">Sales overview</h2><span className="date-chip">{report.from === report.to ? displayDate(report.to) : `${displayDate(report.from)} – ${displayDate(report.to)}`}</span></div><span className="muted small">{qty(report.sales.returnCount)} returns{loadedAt ? ` · Updated ${loadedAt.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : ''}</span></div>
+            <div className="dashboard-primary-stats">
+              <button type="button" className="dashboard-kpi" onClick={() => onViewBills(report.from, report.to)}><span>Net sales</span><strong>{rupees(report.sales.takings)}</strong><small>{comparison(report.sales.takings, report.previousNetSales)} vs previous period</small></button>
+              <div className="dashboard-kpi"><span>Estimated profit</span><strong className={report.sales.profit < 0 ? 'bad' : ''}>{rupees(report.sales.profit)}</strong><small>{report.sales.estimatedProfitBills ? `${qty(report.sales.estimatedProfitBills)} bills use estimated cost` : 'Costs recorded at sale'}</small><details className="dashboard-kpi-info"><summary>How calculated?</summary><p>Sales minus recorded item costs, adjusted for returns. Some bills may use estimated cost.</p></details></div>
+              <button type="button" className="dashboard-kpi" onClick={() => onViewBills(report.from, report.to)}><span>Bills</span><strong>{qty(report.sales.billCount)}</strong><small>{comparison(report.sales.billCount, report.previousBillCount)} vs previous period</small></button>
+              <div className="dashboard-kpi"><span>Pieces sold</span><strong>{qty(report.sales.itemCount)}</strong><small>After returns</small></div>
             </div>
-            <div className="dashboard-two-col">
-              <div>
-                <h3 className="section-title">Payment mix</h3>
-                {report.paymentBreakdown.length === 0 ? <p className="muted small">No payments in this period.</p> : report.paymentBreakdown.map(item => (
-                  <div className="metric-bar-row" key={item.paymentMode}><span>{item.paymentMode}</span><div className="metric-track"><i style={{ width: `${Math.max(3, item.total / maxPayment * 100)}%` }} /></div><strong>{rupees(item.total)}</strong></div>
-                ))}
-              </div>
-              <div>
-                <h3 className="section-title">Inventory position</h3>
-                <div className="stats dashboard-stats">
-                  <Stat label="Variants" value={qty(report.inventory.variantCount)} />
-                  <Stat label="Pieces on hand" value={qty(report.inventory.unitsOnHand)} />
-                  <Stat label="Stock at cost" value={rupees(report.inventory.stockAtCost)} hint="Current average cost" />
-                  <Stat label="Need attention" value={qty(report.inventory.lowStockCount)} tone={report.inventory.lowStockCount ? 'bad' : 'ok'} hint={`${report.inventory.outOfStockCount} out of stock`} />
-                </div>
-              </div>
-            </div>
+            <div className="dashboard-secondary-stats"><span>Average bill <b>{rupees(report.sales.billCount ? report.sales.takings / report.sales.billCount : 0)}</b></span><span>Discounts given <b>{rupees(report.sales.discountGiven)}</b></span><span>Previous period <b>{displayDate(daysBefore(report.from, daysBetween(report.from, report.to) + 1))} – {displayDate(daysBefore(report.from, 1))}</b></span></div>
           </section>
 
+          <div className="dashboard-two-col dashboard-priority-grid">
+            <section className="card dashboard-section">
+              <div className="list-head"><div><h2 className="section-title">Needs attention</h2><p className="muted small">Current active articles · check which items you intend to replenish</p></div></div>
+              <div className="dashboard-alert-totals">
+                <button type="button" className={stockView === 'out' ? 'selected' : ''} onClick={() => setStockView('out')}><strong>{qty(report.inventory.outOfStockCount)}</strong><span>Out of stock</span></button>
+                <button type="button" className={stockView === 'low' ? 'selected' : ''} onClick={() => setStockView('low')}><strong>{qty(report.inventory.lowStockCount)}</strong><span>Below reorder level</span></button>
+              </div>
+              {(stockView === 'out' ? report.outOfStock : report.lowStock).length === 0 ? <p className="muted small">No {stockView === 'out' ? 'out-of-stock' : 'low-stock'} articles to show.</p> : <div className="dashboard-alert-list">{(stockView === 'out' ? report.outOfStock : report.lowStock).slice(0, 5).map(item => <div className="dashboard-alert-row" key={item.variantId}><button type="button" className="code-link" onClick={() => onOpenArticle(item.variantId)}>{item.articleCode}<small>{item.colour} · {item.size}</small></button><span>{qty(item.quantity)} on hand</span><button type="button" className="ghost small-btn" onClick={() => onRestockArticle(item.variantId)}>Restock</button></div>)}</div>}
+              {(stockView === 'out' ? report.inventory.outOfStockCount : report.inventory.lowStockCount) > 0 && <button type="button" className="link" onClick={() => onViewStockAlerts(stockView)}>View all {stockView === 'out' ? 'out-of-stock' : 'low-stock'} articles</button>}
+              {report.inventory.missingReorderLevelCount > 0 && <p className="dashboard-setup-note muted small"><button type="button" className="link" onClick={() => onViewStockAlerts('unset')}>{qty(report.inventory.missingReorderLevelCount)} active variants have no reorder level</button>. Set a level on article details to receive low-stock alerts.</p>}
+            </section>
+            <section className="card dashboard-section">
+              <div className="list-head"><h2 className="section-title">Sales trend</h2><span className="muted small">Selected period</span></div>
+              {report.salesTrend.length === 0 ? <div className="dashboard-empty"><p className="muted">No sales in this period.</p><button type="button" className="ghost small-btn" onClick={() => range(7)}>View last 7 days</button>{report.lastSaleDate && <small className="muted">Last sale: {displayDate(report.lastSaleDate)}</small>}</div> : <div className="dashboard-trend" role="img" aria-label={`Daily net sales from ${displayDate(report.from)} to ${displayDate(report.to)}`}>
+                {trend.map((point, index) => <div className="dashboard-trend-day" key={point.date} title={`${displayDate(point.date)}: ${rupees(point.value)}`}><span className="dashboard-trend-bar" style={{ height: `${Math.max(point.value ? 8 : 2, Math.max(0, point.value) / peakTrend * 100)}%` }} /><small>{index % trendLabelEvery === 0 || index === trend.length - 1 ? point.date.slice(5) : ''}</small></div>)}
+              </div>}
+            </section>
+          </div>
+
           <div className="dashboard-two-col">
             <section className="card dashboard-section">
-              <div className="list-head"><h2 className="section-title">Restock soon</h2><span className="count">{report.inventory.lowStockCount}</span></div>
-              {report.lowStock.length === 0 ? <p className="muted">No low-stock alerts. Set reorder levels on article details to get alerts here.</p> : (
-                <div className="table-scroll"><table><thead><tr><th>Article</th><th>Colour / size</th><th className="r">On hand</th><th className="r">Alert at</th><th></th></tr></thead><tbody>{report.lowStock.map(item => <tr key={item.variantId}><td><button className="code-link" type="button" onClick={() => onOpenArticle(item.variantId)}>{item.articleCode}</button><div className="muted small">{item.description}</div></td><td>{item.colour} · {item.size}</td><td className="r num">{qty(item.quantity)}</td><td className="r num">{qty(item.reorderLevel)}</td><td><button type="button" className="ghost small-btn" onClick={() => onOpenArticle(item.variantId)}>Restock</button></td></tr>)}</tbody></table></div>
-              )}
+              <div className="list-head"><h2 className="section-title">Recent bills</h2><button type="button" className="link" onClick={() => onViewBills(report.from, report.to)}>View all bills</button></div>
+              {report.recentBills.length === 0 ? <div className="dashboard-empty"><p className="muted">No bills in this period.</p><button type="button" className="ghost small-btn" onClick={() => range(7)}>View last 7 days</button></div> : <div className="table-scroll"><table><thead><tr><th>Bill</th><th>Date</th><th>Customer</th><th className="r">Total</th></tr></thead><tbody>{report.recentBills.map(b => <tr key={b.id}><td><button type="button" className="code-link" onClick={() => onOpenBill(b.id)}>{b.billNo}</button></td><td>{dateTime(b.createdAt)}</td><td>{b.customerName ?? 'Walk-in'}</td><td className="r num">{rupees(b.total)}</td></tr>)}</tbody></table></div>}
             </section>
-
             <section className="card dashboard-section">
               <div className="list-head"><h2 className="section-title">Best sellers</h2><span className="muted small">Selected period</span></div>
-              {report.topSellers.length === 0 ? <p className="muted">Sales will appear here as bills are recorded.</p> : report.topSellers.map(item => (
-                <button type="button" className="rank-row" key={item.variantId} onClick={() => onOpenArticle(item.variantId)}><span><strong>{item.articleCode}</strong><small>{item.description} · {item.colour} · {item.size}</small></span><span className="rank-bar"><i style={{ width: `${Math.max(4, item.quantity / topQuantity * 100)}%` }} /></span><b>{qty(item.quantity)} pcs</b></button>
-              ))}
+              {report.topSellers.length === 0 ? <p className="muted">Sales will appear here as bills are recorded.</p> : report.topSellers.slice(0, 5).map(item => <button type="button" className="rank-row" key={item.variantId} onClick={() => onOpenArticle(item.variantId)}><span><strong>{item.articleCode}</strong><small>{item.description} · {item.colour} · {item.size}</small></span><span className="rank-bar"><i style={{ width: `${Math.max(4, item.quantity / topQuantity * 100)}%` }} /></span><b>{qty(item.quantity)} pcs</b></button>)}
             </section>
           </div>
 
           <div className="dashboard-two-col">
             <section className="card dashboard-section">
-              <div className="list-head"><h2 className="section-title">Stock sitting on the shelf</h2><span className="muted small">Oldest sale first</span></div>
-              {report.slowMovers.length === 0 ? <p className="muted">No stock on hand.</p> : <div className="table-scroll"><table><thead><tr><th>Article</th><th>Last sold</th><th className="r">Qty</th><th className="r">Value at cost</th></tr></thead><tbody>{report.slowMovers.map(item => <tr key={item.variantId}><td><button type="button" className="code-link" onClick={() => onOpenArticle(item.variantId)}>{item.articleCode}</button><div className="muted small">{item.colour} · {item.size}</div></td><td>{item.daysSinceSale === null ? 'Never sold' : `${qty(item.daysSinceSale)} days ago`}</td><td className="r num">{qty(item.quantity)}</td><td className="r num">{rupees(item.stockAtCost)}</td></tr>)}</tbody></table></div>}
+              <div className="list-head"><h2 className="section-title">Current stock position</h2><span className="muted small">Live inventory · independent of sales dates</span></div>
+              <div className="dashboard-stock-stats"><Stat label="Active variants" value={qty(report.inventory.variantCount)} /><Stat label="Pieces on hand" value={qty(report.inventory.unitsOnHand)} /><Stat label="Stock at cost" value={rupees(report.inventory.stockAtCost)} hint="Current average cost" /></div>
             </section>
             <section className="card dashboard-section">
-              <div className="list-head"><h2 className="section-title">Bills on {displayDate(to)}</h2><span className="muted small">{day?.billCount ?? 0} bills</span></div>
-              {!day?.bills.length ? <p className="muted">No sales recorded on this date.</p> : <div className="table-scroll"><table><thead><tr><th>Bill</th><th>Time</th><th>Customer</th><th className="r">Total</th><th></th></tr></thead><tbody>{day.bills.map(b => <tr key={b.id}><td><button type="button" className="code-link" onClick={() => onOpenBill(b.id)}>{b.billNo}</button></td><td>{time(b.createdAt)}</td><td>{b.customerName ?? <span className="muted">Walk-in</span>}</td><td className="r num">{rupees(b.total)}{b.profitEstimated && <small className="warn block">Estimated cost</small>}</td><td className="r"><button type="button" className="ghost small-btn" onClick={() => onOpenBill(b.id)}>Open</button></td></tr>)}</tbody></table></div>}
+              <div className="list-head"><h2 className="section-title">Payment mix</h2><span className="muted small">Selected period</span></div>
+              {report.paymentBreakdown.length === 0 ? <p className="muted small">No payments in this period.</p> : report.paymentBreakdown.map(item => <div className="metric-bar-row" key={item.paymentMode}><span>{item.paymentMode}</span><div className="metric-track"><i style={{ width: `${Math.max(3, Math.max(0, item.total) / maxPayment * 100)}%` }} /></div><strong>{rupees(item.total)}</strong></div>)}
             </section>
           </div>
+          <section className="card dashboard-section dashboard-aging">
+            <div className="list-head"><div><h2 className="section-title">Inventory review</h2><p className="muted small">Articles first received longest ago with stock on hand. Receipt age describes the article, not the age of its remaining pieces.</p></div>{report.slowMovers.length > 4 && <button type="button" className="link" onClick={() => setShowAllSlow(value => !value)}>{showAllSlow ? 'Show fewer' : `Show all ${report.slowMovers.length}`}</button>}</div>
+            {report.slowMovers.length === 0 ? <p className="muted">No stock on hand.</p> : <div className="table-scroll"><table><thead><tr><th>Article</th><th>First received</th><th>Last sold</th><th className="r">Qty</th><th className="r">Value at cost</th></tr></thead><tbody>{report.slowMovers.slice(0, showAllSlow ? undefined : 4).map(item => <tr key={item.variantId}><td><button type="button" className="code-link" onClick={() => onOpenArticle(item.variantId)}>{item.articleCode}</button><div className="muted small">{item.colour} · {item.size}</div></td><td>{item.daysSinceFirstReceipt === null ? 'Unknown' : `${qty(item.daysSinceFirstReceipt)} days ago`}</td><td>{item.daysSinceSale === null ? 'Never sold' : `${qty(item.daysSinceSale)} days ago`}</td><td className="r num">{qty(item.quantity)}</td><td className="r num">{rupees(item.stockAtCost)}</td></tr>)}</tbody></table></div>}
+          </section>
+          <section className="dashboard-report-tools"><span className="muted small">Export {displayDate(report.from)} – {displayDate(report.to)}: overview, current inventory, stock lists, sellers, payments, and bills.</span><button type="button" className="ghost small-btn" onClick={() => void exportWorkbook()} disabled={exporting || loading || !!error}>{exporting ? 'Preparing export…' : 'Export report'}</button></section>
         </>
       )}
     </div>
@@ -238,4 +253,25 @@ function Stat({ label, value, hint, strong, tone }: {
   label: string; value: string; hint?: string; strong?: boolean; tone?: 'ok' | 'bad'
 }) {
   return <div className="stat"><span className="stat-label">{label}</span><span className={`stat-value ${strong ? 'strong' : ''} ${tone ?? ''}`}>{value}</span>{hint && <span className="stat-hint">{hint}</span>}</div>
+}
+
+function daysBetween(from: string, to: string) {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000)
+}
+
+function comparison(current: number, previous: number) {
+  if (previous === 0) return current === 0 ? 'No change' : 'New activity'
+  const change = Math.round((current - previous) / Math.abs(previous) * 100)
+  return `${change > 0 ? '+' : ''}${change}%`
+}
+
+function trendDays(report: DashboardReport) {
+  const byDate = new Map(report.salesTrend.map(day => [day.date, day.netSales]))
+  const days = Math.min(366, daysBetween(report.from, report.to) + 1)
+  return Array.from({ length: days }, (_, index) => {
+    const date = new Date(`${report.from}T00:00:00Z`)
+    date.setUTCDate(date.getUTCDate() + index)
+    const key = date.toISOString().slice(0, 10)
+    return { date: key, value: byDate.get(key) ?? 0 }
+  })
 }

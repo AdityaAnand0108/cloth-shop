@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { authClient } from './auth'
 import { LoginPage } from './features/auth/LoginPage'
 import { api } from './api/client'
-import type { ArticleFilters, Bill } from './api/types'
+import type { ArticleFilters, Bill, StockAlertKind } from './api/types'
 import { AddArticlePage } from './features/articles/AddArticlePage'
 import { ArticleDetailPage } from './features/articles/ArticleDetailPage'
 import { EditArticlePage } from './features/articles/EditArticlePage'
@@ -12,6 +12,7 @@ import { CartBar } from './features/cart/CartBar'
 import { CartPage } from './features/cart/CartPage'
 import { CartProvider } from './features/cart/CartContext'
 import { DashboardPage } from './features/dashboard/DashboardPage'
+import { StockAlertsPage } from './features/dashboard/StockAlertsPage'
 import { ImportPage } from './features/import/ImportPage'
 import { ReceiveStockPage } from './features/inventory/ReceiveStockPage'
 import { OwnerUsePage } from './features/inventory/OwnerUsePage'
@@ -21,6 +22,7 @@ import { BillsPage } from './features/sales/BillsPage'
 
 type View =
   | { name: 'dashboard' }
+  | { name: 'stock-alerts'; kind: StockAlertKind }
   | { name: 'add-article' }
   | { name: 'articles' }
   | { name: 'article'; variantId: number }
@@ -32,7 +34,7 @@ type View =
   | { name: 'receive-stock'; variantId?: number }
   | { name: 'owner-use' }
   | { name: 'customers' }
-  | { name: 'bills' }
+  | { name: 'bills'; from?: string; to?: string }
   | { name: 'return'; saleId: number }
 
 export default function App() {
@@ -50,15 +52,16 @@ export default function App() {
     window.addEventListener('shop-access-denied', deny)
     return () => window.removeEventListener('shop-access-denied', deny)
   }, [])
-  if (isPending) return <p>Checking your session…</p>
+  if (isPending) return <p>Checking your session.</p>
   if (!session) return <LoginPage />
-  if (access === 'loading') return <p>Checking shop access…</p>
+  if (access === 'loading') return <p>Checking shop access.</p>
   if (access === 'denied') return <main className="page"><h1>Shop access unavailable</h1><p>Your account must be an active shop owner. Check your connection or sign in again.</p><button onClick={() => location.reload()}>Retry</button><button onClick={() => void authClient.signOut()}>Sign out</button></main>
   return <CartProvider><Shell userName={session.user.name} /></CartProvider>
 }
 
 function Shell({ userName }: { userName: string }) {
   const [view, setView] = useState<View>({ name: 'dashboard' })
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   // Held here so it survives opening an article and coming back.
   const [filters, setFilters] = useState<ArticleFilters>(NO_FILTERS)
 
@@ -122,7 +125,9 @@ function Shell({ userName }: { userName: string }) {
       case 'customers':
         return <CustomerPage onBack={toDashboard} onOpenBill={openBill} />
       case 'bills':
-        return <BillsPage onBack={toDashboard} onOpenBill={openBill} />
+        return <BillsPage onBack={toDashboard} onOpenBill={openBill} initialFrom={view.from} initialTo={view.to} />
+      case 'stock-alerts':
+        return <StockAlertsPage initialKind={view.kind} onBack={toDashboard} onOpenArticle={openArticle} onRestock={variantId => setView({ name: 'receive-stock', variantId })} />
       case 'return':
         return <ReturnPage saleId={view.saleId} onBack={() => openBill(view.saleId)} />
       default:
@@ -133,10 +138,10 @@ function Shell({ userName }: { userName: string }) {
             onViewArticles={toArticles}
             onOpenCart={toCart}
             onOpenBill={openBill}
-            onImportInventory={() => setView({ name: 'import', kind: 'inventory' })}
-            onImportSales={() => setView({ name: 'import', kind: 'sales' })}
+            onViewBills={(from, to) => setView({ name: 'bills', from, to })}
             onReceiveStock={() => setView({ name: 'receive-stock' })}
-            onCustomers={() => setView({ name: 'customers' })}
+            onRestockArticle={variantId => setView({ name: 'receive-stock', variantId })}
+            onViewStockAlerts={kind => setView({ name: 'stock-alerts', kind })}
             onOpenArticle={openArticle}
           />
         )
@@ -150,8 +155,8 @@ function Shell({ userName }: { userName: string }) {
   return (
     <div className="app-frame">
       <aside className="app-sidebar" aria-label="Main navigation">
-        <div className="app-brand"><span className="app-brand-mark">B</span><span>BFlex</span></div>
-        <nav className="app-nav">
+        <div className="app-brand"><span className="app-brand-mark">B</span><span>BFlex</span><button type="button" className="mobile-menu-toggle" aria-expanded={mobileMenuOpen} aria-controls="shop-navigation" onClick={() => setMobileMenuOpen(open => !open)}>{mobileMenuOpen ? 'Close' : 'Menu'}</button></div>
+        <nav id="shop-navigation" className={`app-nav ${mobileMenuOpen ? 'mobile-open' : ''}`} onClickCapture={() => setMobileMenuOpen(false)}>
           <button type="button" className={view.name === 'dashboard' ? 'active' : ''} onClick={toDashboard}><span aria-hidden="true">âŒ‚</span>Overview</button>
           <button type="button" className={view.name === 'articles' || view.name === 'article' || view.name === 'edit-article' ? 'active' : ''} onClick={toArticles}><span aria-hidden="true">â–¤</span>Articles</button>
           <button type="button" className={view.name === 'add-article' ? 'active' : ''} onClick={() => setView({ name: 'add-article' })}><span aria-hidden="true">ï¼‹</span>Add article</button>

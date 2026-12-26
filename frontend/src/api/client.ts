@@ -4,6 +4,7 @@ import type {
   ArticleListItem, ArticleSearchSummary, Bill, CartArticle, CheckoutRequest, DaySummary, DashboardReport, LookupItem,
   Lookups, Page, PreviewResponse, WholesalerItem, InventoryReceiptRequest, InventoryReceiptResponse, ArticleEditGroup,
   CustomerSummary, ReturnRequest, ReturnResult,
+  StockAlertKind, StockAlerts,
   ReturnableBill,
 } from './types'
 
@@ -165,13 +166,17 @@ export const api = {
     const params = new URLSearchParams({ from, to })
     return request<DashboardReport>(`/dashboard/report?${params}`)
   },
+  stockAlerts: (kind: StockAlertKind, page = 0) =>
+    request<StockAlerts>(`/dashboard/stock-alerts?kind=${kind}&page=${page}`),
 
   searchCustomers: (q: string) =>
     request<CustomerSummary[]>(`/customers?q=${encodeURIComponent(q)}`),
 
   customerBills: (customerId: number) => request<import('./types').BillSummary[]>(`/customers/${customerId}/bills`),
-  allBills: (q = '', page = 0, size = 50) => {
+  allBills: (q = '', page = 0, size = 50, from?: string, to?: string) => {
     const params = new URLSearchParams({ q, page: String(page), size: String(size) })
+    if (from) params.set('from', from)
+    if (to) params.set('to', to)
     return request<Page<import('./types').BillSummary>>(`/sales?${params}`)
   },
   existingBillNumbers: (billNumbers: string[]) =>

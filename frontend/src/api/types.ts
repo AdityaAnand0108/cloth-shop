@@ -373,7 +373,7 @@ export type DashboardReport = {
   }
   inventory: {
     variantCount: number; unitsOnHand: number; stockAtCost: number
-    outOfStockCount: number; lowStockCount: number
+    outOfStockCount: number; lowStockCount: number; missingReorderLevelCount: number
   }
   paymentBreakdown: Array<{ paymentMode: PaymentMode; total: number }>
   topSellers: Array<{
@@ -384,12 +384,24 @@ export type DashboardReport = {
     variantId: number; articleCode: string; description: string; colour: string
     size: string; quantity: number; reorderLevel: number
   }>
+  outOfStock: Array<{
+    variantId: number; articleCode: string; description: string; colour: string
+    size: string; quantity: number; reorderLevel: number
+  }>
   slowMovers: Array<{
     variantId: number; articleCode: string; description: string; colour: string
     size: string; quantity: number; stockAtCost: number; lastSoldAt: string | null
-    daysSinceSale: number | null
+    daysSinceSale: number | null; daysSinceFirstReceipt: number | null
   }>
+  salesTrend: Array<{ date: string; netSales: number }>
+  previousNetSales: number
+  previousBillCount: number
+  recentBills: Array<{ id: number; billNo: string; createdAt: string; customerName: string | null; total: number }>
+  lastSaleDate: string | null
 }
+
+export type StockAlertKind = 'out' | 'low' | 'unset'
+export type StockAlerts = { total: number; items: DashboardReport['lowStock'] }
 
 export type ReturnRequest = {
   staffId: number
