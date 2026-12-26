@@ -289,6 +289,7 @@ button.ghost:hover:not(:disabled) { background: var(--surface-2); box-shadow: no
 .banner.warn p { margin: 4px 0 0; }
 .article-edit-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .article-edit-page td select { min-width: 125px; }
+.article-edit-page .selected-edit-row td code + small { display: block; margin-top: 4px; }
 .article-edit-history td { vertical-align: top; }
 @media (max-width: 650px) { .article-edit-fields { grid-template-columns: 1fr; } }
 
