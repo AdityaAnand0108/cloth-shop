@@ -62,13 +62,15 @@ public class DashboardReportService {
                        coalesce(sum(coalesce(st.qty_on_hand, 0)), 0) as units,
                        coalesce(sum(coalesce(st.qty_on_hand, 0) * v.avg_cost), 0) as stock_cost,
                        count(*) filter (where coalesce(st.qty_on_hand, 0) <= 0) as out_count,
-                       count(*) filter (where v.reorder_level > 0 and coalesce(st.qty_on_hand, 0) <= v.reorder_level) as low_count
+                       count(*) filter (where v.reorder_level > 0 and coalesce(st.qty_on_hand, 0) > 0 and coalesce(st.qty_on_hand, 0) <= v.reorder_level) as low_count,
+                       count(*) filter (where v.reorder_level <= 0) as unset_count
                   from product_variant v
                   join location l on l.code = ?
                   left join inventory_stock st on st.variant_id = v.id and st.location_id = l.id
                  where v.status = 'ACTIVE'
                 """, (rs, row) -> new Inventory(rs.getInt("variants"), rs.getBigDecimal("units"),
-                rs.getBigDecimal("stock_cost"), rs.getInt("out_count"), rs.getInt("low_count")), locationCode);
+                rs.getBigDecimal("stock_cost"), rs.getInt("out_count"), rs.getInt("low_count"),
+                rs.getInt("unset_count")), locationCode);
 
         List<PaymentTotal> payments = jdbc.query("""
                 select mode, sum(amount) as total from (
@@ -106,8 +108,22 @@ public class DashboardReportService {
                   join colour c on c.id=v.colour_id join clothing_size z on z.id=v.size_id
                   join location l on l.code=?
                   left join inventory_stock st on st.variant_id=v.id and st.location_id=l.id
-                 where v.status='ACTIVE' and v.reorder_level > 0 and coalesce(st.qty_on_hand,0) <= v.reorder_level
+                 where v.status='ACTIVE' and v.reorder_level > 0 and coalesce(st.qty_on_hand,0) > 0
+                   and coalesce(st.qty_on_hand,0) <= v.reorder_level
                  order by coalesce(st.qty_on_hand,0), v.article_code limit 12
+                """, (rs, row) -> new StockAlert(rs.getLong("id"), rs.getString("article_code"),
+                rs.getString("display_name"), rs.getString("colour"), rs.getString("size"),
+                rs.getBigDecimal("quantity"), rs.getBigDecimal("reorder_level")), locationCode);
+
+        List<StockAlert> outOfStock = jdbc.query("""
+                select v.id, v.article_code, p.display_name, c.name as colour, z.name as size,
+                       coalesce(st.qty_on_hand,0) as quantity, v.reorder_level
+                  from product_variant v join product p on p.id=v.product_id
+                  join colour c on c.id=v.colour_id join clothing_size z on z.id=v.size_id
+                  join location l on l.code=?
+                  left join inventory_stock st on st.variant_id=v.id and st.location_id=l.id
+                 where v.status='ACTIVE' and coalesce(st.qty_on_hand,0) <= 0
+                 order by v.article_code limit 12
                 """, (rs, row) -> new StockAlert(rs.getLong("id"), rs.getString("article_code"),
                 rs.getString("display_name"), rs.getString("colour"), rs.getString("size"),
                 rs.getBigDecimal("quantity"), rs.getBigDecimal("reorder_level")), locationCode);
@@ -116,25 +132,95 @@ public class DashboardReportService {
                 select v.id, v.article_code, p.display_name, c.name as colour, z.name as size,
                        coalesce(st.qty_on_hand,0) as quantity,
                        coalesce(st.qty_on_hand,0) * v.avg_cost as stock_cost,
-                       last_sale.last_sold_at
+                       last_sale.last_sold_at, first_stock.first_stocked_at
                   from product_variant v join product p on p.id=v.product_id
                   join colour c on c.id=v.colour_id join clothing_size z on z.id=v.size_id
                   join location l on l.code=?
                   left join inventory_stock st on st.variant_id=v.id and st.location_id=l.id
                   left join lateral (select max(created_at) as last_sold_at from stock_ledger
                                       where variant_id=v.id and movement_type='SALE_OUT') last_sale on true
+                  left join lateral (select min(created_at) as first_stocked_at from stock_ledger
+                                      where variant_id=v.id and movement_type='PURCHASE_IN') first_stock on true
                  where v.status='ACTIVE' and coalesce(st.qty_on_hand,0) > 0
-                 order by last_sale.last_sold_at asc nulls first, stock_cost desc limit 8
+                 order by first_stock.first_stocked_at asc nulls last, stock_cost desc limit 8
                 """, (rs, row) -> {
             Timestamp last = rs.getTimestamp("last_sold_at");
             Instant lastSold = last == null ? null : last.toInstant();
+            Timestamp first = rs.getTimestamp("first_stocked_at");
+            Instant firstStocked = first == null ? null : first.toInstant();
             Integer days = lastSold == null ? null : Math.toIntExact(
                     java.time.temporal.ChronoUnit.DAYS.between(lastSold.atZone(shopZone).toLocalDate(), LocalDate.now(shopZone)));
+            Integer daysSinceFirstReceipt = firstStocked == null ? null : Math.toIntExact(
+                    java.time.temporal.ChronoUnit.DAYS.between(firstStocked.atZone(shopZone).toLocalDate(), LocalDate.now(shopZone)));
             return new SlowMover(rs.getLong("id"), rs.getString("article_code"), rs.getString("display_name"),
                     rs.getString("colour"), rs.getString("size"), rs.getBigDecimal("quantity"),
-                    rs.getBigDecimal("stock_cost"), lastSold, days);
+                    rs.getBigDecimal("stock_cost"), lastSold, days, daysSinceFirstReceipt);
         }, locationCode);
 
-        return new Report(start, end, sales, inventory, payments, topSellers, lowStock, slowMovers);
+        LocalDate previousStart = start.minusDays(java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1);
+        Timestamp previousStartTime = Timestamp.from(previousStart.atStartOfDay(shopZone).toInstant());
+        BigDecimal previousNetSales = jdbc.queryForObject("""
+                select coalesce((select sum(total) from sale where status='COMPLETED'
+                                  and created_at >= ? and created_at < ?), 0)
+                     - coalesce((select sum(refund_amount) from sale_return
+                                  where created_at >= ? and created_at < ?), 0)
+                """, BigDecimal.class, previousStartTime, startTime, previousStartTime, startTime);
+        Integer previousBillCount = jdbc.queryForObject("""
+                select count(*) from sale where status='COMPLETED' and created_at >= ? and created_at < ?
+                """, Integer.class, previousStartTime, startTime);
+
+        List<DailySales> salesTrend = jdbc.query("""
+                select day, sum(amount) as net_sales from (
+                    select (created_at at time zone ?)::date as day, total as amount from sale
+                     where status='COMPLETED' and created_at >= ? and created_at < ?
+                    union all
+                    select (created_at at time zone ?)::date as day, -refund_amount as amount from sale_return
+                     where created_at >= ? and created_at < ?
+                ) movements group by day order by day
+                """, (rs, row) -> new DailySales(rs.getObject("day", LocalDate.class), rs.getBigDecimal("net_sales")),
+                shopZone.getId(), startTime, endTime, shopZone.getId(), startTime, endTime);
+
+        List<RecentBill> recentBills = jdbc.query("""
+                select id, bill_no, created_at, customer_name, total from sale
+                 where status='COMPLETED' and created_at >= ? and created_at < ?
+                 order by created_at desc limit 6
+                """, (rs, row) -> new RecentBill(rs.getLong("id"), rs.getString("bill_no"),
+                rs.getTimestamp("created_at").toInstant(), rs.getString("customer_name"),
+                rs.getBigDecimal("total")), startTime, endTime);
+        Timestamp lastSale = jdbc.queryForObject("""
+                select max(created_at) from sale where status='COMPLETED'
+                """, Timestamp.class);
+        LocalDate lastSaleDate = lastSale == null ? null : lastSale.toInstant().atZone(shopZone).toLocalDate();
+
+        return new Report(start, end, sales, inventory, payments, topSellers, lowStock,
+                outOfStock, slowMovers, salesTrend, previousNetSales,
+                previousBillCount == null ? 0 : previousBillCount, recentBills, lastSaleDate);
+    }
+
+    @Transactional(readOnly = true)
+    public StockAlerts stockAlerts(String kind, int page) {
+        String condition = switch (kind) {
+            case "out" -> "coalesce(st.qty_on_hand,0) <= 0";
+            case "low" -> "v.reorder_level > 0 and coalesce(st.qty_on_hand,0) > 0 and coalesce(st.qty_on_hand,0) <= v.reorder_level";
+            case "unset" -> "v.reorder_level <= 0";
+            default -> throw ApiException.badRequest("INVALID_STOCK_FILTER", "Choose out, low, or unset stock alerts.");
+        };
+        String source = """
+                  from product_variant v join product p on p.id=v.product_id
+                  join colour c on c.id=v.colour_id join clothing_size z on z.id=v.size_id
+                  join location l on l.code=?
+                  left join inventory_stock st on st.variant_id=v.id and st.location_id=l.id
+                 where v.status='ACTIVE' and
+                """ + condition;
+        Integer total = jdbc.queryForObject("select count(*) " + source, Integer.class, locationCode);
+        List<StockAlert> items = jdbc.query("""
+                select v.id, v.article_code, p.display_name, c.name as colour, z.name as size,
+                       coalesce(st.qty_on_hand,0) as quantity, v.reorder_level
+                """ + source + " order by v.article_code limit 50 offset ?",
+                (rs, row) -> new StockAlert(rs.getLong("id"), rs.getString("article_code"),
+                        rs.getString("display_name"), rs.getString("colour"), rs.getString("size"),
+                        rs.getBigDecimal("quantity"), rs.getBigDecimal("reorder_level")),
+                locationCode, Math.max(0, page) * 50);
+        return new StockAlerts(total == null ? 0 : total, items);
     }
 }

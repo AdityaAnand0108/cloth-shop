@@ -52,10 +52,12 @@ public class SaleController {
 
     @GetMapping
     public Page<BillSummary> bills(@RequestParam(defaultValue = "") String q,
+                                   @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                                   @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
                                    @RequestParam(defaultValue = "0") int page,
                                    @RequestParam(defaultValue = "50") int size) {
         return sales.bills(q, PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), 100),
-                Sort.by(Sort.Direction.DESC, "createdAt")));
+                Sort.by(Sort.Direction.DESC, "createdAt")), from, to);
     }
 
     @PostMapping("/existing-bill-numbers")

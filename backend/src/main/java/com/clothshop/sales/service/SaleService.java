@@ -374,9 +374,16 @@ public class SaleService {
     }
 
     @Transactional(readOnly = true)
-    public Page<BillSummary> bills(String query, Pageable pageable) {
+    public Page<BillSummary> bills(String query, Pageable pageable, LocalDate from, LocalDate to) {
         String q = query == null ? "" : query.trim();
-        return sales.searchCompleted(q, pageable).map(s -> new BillSummary(s.getId(), s.getBillNo(),
+        if (from != null && to != null && from.isAfter(to))
+            throw ApiException.badRequest("INVALID_DATE_RANGE", "Start date must be on or before end date.");
+        if (from == null && to == null) return sales.searchCompleted(q, pageable).map(s -> new BillSummary(s.getId(), s.getBillNo(),
+                s.getCreatedAt(), s.getCustomerName(), s.getCreatedBy(), itemCount(s), s.getTotal(),
+                s.getProfit(), s.getPaymentMode().name(), s.getLines().stream().anyMatch(SaleLine::isCostEstimated), s.getWhatsappStatus()));
+        Instant fromAt = (from == null ? LocalDate.of(1970, 1, 1) : from).atStartOfDay(shopZone).toInstant();
+        Instant toAt = (to == null ? LocalDate.now(shopZone).plusDays(1) : to.plusDays(1)).atStartOfDay(shopZone).toInstant();
+        return sales.searchCompletedInPeriod(q, fromAt, toAt, pageable).map(s -> new BillSummary(s.getId(), s.getBillNo(),
                 s.getCreatedAt(), s.getCustomerName(), s.getCreatedBy(), itemCount(s), s.getTotal(),
                 s.getProfit(), s.getPaymentMode().name(), s.getLines().stream().anyMatch(SaleLine::isCostEstimated), s.getWhatsappStatus()));
     }

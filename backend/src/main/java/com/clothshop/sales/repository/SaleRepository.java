@@ -25,6 +25,17 @@ public interface SaleRepository extends JpaRepository<Sale, Long> {
             """)
     Page<Sale> searchCompleted(@Param("q") String q, Pageable pageable);
 
+    @Query("""
+            select s from Sale s
+             where s.status = 'COMPLETED'
+               and (:q = '' or lower(s.billNo) like lower(concat('%', :q, '%'))
+                    or lower(coalesce(s.customerName, '')) like lower(concat('%', :q, '%')))
+               and s.createdAt >= :from and s.createdAt < :to
+             order by s.createdAt desc
+            """)
+    Page<Sale> searchCompletedInPeriod(@Param("q") String q, @Param("from") Instant from,
+                                       @Param("to") Instant to, Pageable pageable);
+
     Optional<Sale> findByBillNo(String billNo);
     List<Sale> findByBillNoIn(Collection<String> billNumbers);
 
