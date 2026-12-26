@@ -13,6 +13,16 @@ export type WholesalerItem = {
   address: string
 }
 
+export type CustomerSummary = {
+  id: number
+  name: string
+  phone: string
+  visitCount: number
+  lifetimeSpend: number
+  lastVisit: string | null
+  whatsappOptIn: boolean
+}
+
 export type StaffItem = {
   id: number
   name: string
@@ -67,6 +77,8 @@ export type AddArticleRequest = {
   /** Buying price is never optional - it is averaged in regardless. Only this is a choice. */
   updateSellingPrice: boolean
   note?: string
+  purchaseReference?: string
+  reorderLevel?: number
 }
 
 export type AddArticleResponse = {
@@ -80,6 +92,50 @@ export type AddArticleResponse = {
   sellingPrice: number
   sellingPriceChanged: boolean
 }
+
+export type AddArticleBatchRequest = Omit<AddArticleRequest,
+  'colourId' | 'sizeId' | 'quantity' | 'mode' | 'updateSellingPrice'> & {
+  sizes: Array<{
+    colourId: number
+    sizeId: number
+    quantity: number
+    mode: AddMode
+    updateSellingPrice: boolean
+  }>
+}
+
+export type AddArticleBatchResponse = {
+  items: AddArticleResponse[]
+}
+
+export type InventoryReceiptLineRequest = {
+  variantId?: number
+  wholesalerId?: number
+  staffId?: number
+  articleTypeId?: number
+  brandId?: number
+  materialId?: number
+  colourId?: number
+  sizeId?: number
+  buyingPrice: number
+  sellingPrice: number
+  quantity: number
+  updateSellingPrice: boolean
+  reorderLevel?: number
+  purchaseReference?: string
+  note?: string
+}
+
+export type InventoryReceiptRequest = {
+  wholesalerId: number
+  staffId: number
+  reference?: string
+  note?: string
+  items: InventoryReceiptLineRequest[]
+}
+
+export type InventoryReceiptResponse = { reference: string | null; items: AddArticleResponse[] }
+export type OwnerUseResponse = { qtyOnHand: number; unitCost: number; totalCost: number }
 
 /**
  * Held as strings because that is what a `<select>` and a text input give back —
@@ -97,6 +153,7 @@ export type ArticleFilters = {
 export type ArticleListItem = {
   variantId: number
   articleCode: string
+  displayName: string
   articleType: string
   brand: string
   material: string
@@ -168,9 +225,34 @@ export type ArticleDetail = {
   siblings: SiblingVariant[]
 }
 
+export type ArticleEditGroup = {
+  productId: number
+  displayName: string
+  articleTypeId: number
+  articleType: string
+  brandId: number
+  brand: string
+  materialId: number
+  material: string
+  hasSales: boolean
+  variants: Array<{
+    variantId: number; articleCode: string; colourId: number; colour: string; colourHex: string | null
+    sizeId: number; size: string; avgCost: number; sellingPrice: number; reorderLevel: number; qtyOnHand: number
+  }>
+  history: Array<{ id: number; variantId: number | null; fieldName: string; oldValue: string | null; newValue: string | null; reason: string | null; changedBy: string; changedAt: string }>
+}
+
 export type Page<T> = {
   content: T[]
   totalElements: number
+}
+
+export type ArticleSearchSummary = {
+  matchingVariants: number
+  inStockVariants: number
+  unitsOnHand: number
+  sizes: string[]
+  colours: Array<{ id: number; name: string; hex: string | null }>
 }
 
 export type ApiError = {
@@ -207,19 +289,25 @@ export type CheckoutLine = {
   qty: number
   /** What was actually agreed, which is not always the shelf price. */
   unitPrice: number
+  historicalUnitCost?: number
 }
 
 export type CheckoutRequest = {
   lines: CheckoutLine[]
   staffId: number
+  billNo?: string
   customerName?: string
   customerPhone?: string
+  whatsappOptIn?: boolean
   discount: number
   paymentMode: PaymentMode
   note?: string
+  createdAt?: string
+  affectInventory?: boolean
 }
 
 export type BillLine = {
+  id: number
   variantId: number
   articleCode: string
   description: string
@@ -231,6 +319,7 @@ export type BillLine = {
   unitPrice: number
   unitCost: number
   lineTotal: number
+  costEstimated: boolean
 }
 
 export type Bill = {
@@ -240,6 +329,7 @@ export type Bill = {
   staffName: string | null
   customerName: string | null
   customerPhone: string | null
+  customerId: number | null
   subtotal: number
   discount: number
   total: number
@@ -249,6 +339,9 @@ export type Bill = {
   paymentMode: PaymentMode
   note: string | null
   status: string
+  whatsappStatus: string
+  whatsappOptIn: boolean
+  profitEstimated: boolean
   itemCount: number
   lines: BillLine[]
 }
@@ -263,6 +356,8 @@ export type BillSummary = {
   total: number
   profit: number
   paymentMode: PaymentMode
+  profitEstimated: boolean
+  whatsappStatus: string
 }
 
 export type DaySummary = {
@@ -273,4 +368,78 @@ export type DaySummary = {
   profit: number
   discountGiven: number
   bills: BillSummary[]
+}
+
+export type DashboardReport = {
+  from: string
+  to: string
+  sales: {
+    billCount: number; returnCount: number; itemCount: number; takings: number
+    profit: number; discountGiven: number; estimatedProfitBills: number
+  }
+  inventory: {
+    variantCount: number; unitsOnHand: number; stockAtCost: number
+    outOfStockCount: number; lowStockCount: number; missingReorderLevelCount: number
+  }
+  paymentBreakdown: Array<{ paymentMode: PaymentMode; total: number }>
+  topSellers: Array<{
+    variantId: number; articleCode: string; description: string; colour: string
+    size: string; quantity: number; sales: number
+  }>
+  lowStock: Array<{
+    variantId: number; articleCode: string; description: string; colour: string
+    size: string; quantity: number; reorderLevel: number
+  }>
+  outOfStock: Array<{
+    variantId: number; articleCode: string; description: string; colour: string
+    size: string; quantity: number; reorderLevel: number
+  }>
+  slowMovers: Array<{
+    variantId: number; articleCode: string; description: string; colour: string
+    size: string; quantity: number; stockAtCost: number; lastSoldAt: string | null
+    daysSinceSale: number | null; daysSinceFirstReceipt: number | null
+  }>
+  salesTrend: Array<{ date: string; netSales: number }>
+  previousNetSales: number
+  previousBillCount: number
+  recentBills: Array<{ id: number; billNo: string; createdAt: string; customerName: string | null; total: number }>
+  lastSaleDate: string | null
+}
+
+export type StockAlertKind = 'out' | 'low' | 'unset'
+export type StockAlerts = { total: number; items: DashboardReport['lowStock'] }
+
+export type ReturnRequest = {
+  staffId: number
+  returnType: 'REFUND' | 'EXCHANGE'
+  reason?: string
+  refundPaymentMode?: PaymentMode
+  lines: Array<{ saleLineId: number; quantity: number; restock: boolean }>
+  exchangeLines?: CheckoutLine[]
+}
+
+export type ReturnResult = {
+  id: number
+  returnNo: string
+  originalBillNo: string
+  returnType: 'REFUND' | 'EXCHANGE'
+  refundAmount: number
+  exchangeTotal: number
+  settlementDue: number
+  refundPaymentMode: PaymentMode | null
+  createdAt: string
+  exchangeBill: Bill | null
+  lines: Array<{
+    saleLineId: number; articleCode: string; description: string; colour: string
+    size: string; quantity: number; refundTotal: number; restocked: boolean
+  }>
+}
+
+export type ReturnableBill = {
+  bill: Bill
+  lines: Array<{
+    saleLineId: number; variantId: number; articleCode: string; description: string
+    colour: string; size: string; soldQuantity: number; returnedQuantity: number
+    availableQuantity: number; unitPrice: number
+  }>
 }
