@@ -28,6 +28,7 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
 
   const [sel, setSel] = useState<Selection>(EMPTY)
   const [colourIds, setColourIds] = useState<string[]>([])
+  const [photos, setPhotos] = useState<Record<string, File>>({})
   const [colourMenuOpen, setColourMenuOpen] = useState(false)
   const [buyingPrice, setBuyingPrice] = useState('')
   const [sellingPrice, setSellingPrice] = useState('')
@@ -50,6 +51,10 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
   const [submitting, setSubmitting] = useState(false)
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const [successToast, setSuccessToast] = useState<string | null>(null)
+  const photoPreviews = useMemo(() => Object.fromEntries(
+    Object.entries(photos).map(([colourId, file]) => [colourId, URL.createObjectURL(file)]),
+  ), [photos])
+  useEffect(() => () => Object.values(photoPreviews).forEach(url => URL.revokeObjectURL(url)), [photoPreviews])
   const toastTimer = useRef<number | null>(null)
 
   useEffect(() => () => { if (toastTimer.current !== null) window.clearTimeout(toastTimer.current) }, [])
@@ -188,14 +193,22 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
         })),
       }, idempotencyKey.current)
 
+      const photoResults = await Promise.allSettled(Object.entries(photos).map(async ([colourId, file]) => {
+        const index = selectedLines.findIndex(line => String(line.colourId) === colourId)
+        if (index >= 0) await api.uploadArticlePhoto(res.items[index].variantId, file)
+      }))
+      const failedPhotos = photoResults.filter(result => result.status === 'rejected').length
+
       const message = `Added ${res.items.length} size${res.items.length === 1 ? '' : 's'} to inventory successfully.`
       setSuccessToast(message)
       if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
       toastTimer.current = window.setTimeout(() => setSuccessToast(null), 4500)
       setDuplicates(null)
+      setPhotos({})
       setQuantities({})
       setPreviews({})
       idempotencyKey.current = newIdempotencyKey()
+      if (failedPhotos) setBanner({ kind: 'err', text: `Stock was saved, but ${failedPhotos} photo${failedPhotos === 1 ? '' : 's'} could not be uploaded. Add them from the article detail page.` })
     } catch (e) {
       if (e instanceof HttpError && ['ARTICLE_EXISTS', 'ARTICLE_MISSING'].includes(e.body.code)) {
         setDuplicates(null)
@@ -212,6 +225,7 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
   function resetForm() {
     setSel(EMPTY)
     setColourIds([])
+    setPhotos({})
     setBuyingPrice('')
     setSellingPrice('')
     setSellingPriceLocked(true)
@@ -342,6 +356,22 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
           </div>
 
         </div>
+
+        {colourIds.length > 0 && <section className="article-photo-picker">
+          <h2 className="section-title">Article photos</h2>
+          <p className="muted small">Optional. One photo per colour is shared by all its sizes. JPEG or PNG, up to 8 MB.</p>
+          <div className="article-photo-grid">{colourIds.map(colourId => {
+            const colour = lookups?.colours.find(item => String(item.id) === colourId)
+            return <label className="field" key={colourId}>
+              <span>{colour?.name ?? 'Colour'} photo</span>
+              {photoPreviews[colourId] && <img className="article-photo-preview" src={photoPreviews[colourId]} alt={`${colour?.name ?? 'Article'} preview`} />}
+              <input type="file" accept="image/jpeg,image/png" onChange={event => {
+                const file = event.target.files?.[0]
+                setPhotos(current => { const next = { ...current }; if (file) next[colourId] = file; else delete next[colourId]; return next })
+              }} />
+            </label>
+          })}</div>
+        </section>}
 
         <section className="batch-sizes" aria-labelledby="batch-sizes-title">
           <div className="batch-sizes-heading">

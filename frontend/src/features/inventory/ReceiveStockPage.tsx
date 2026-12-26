@@ -19,7 +19,7 @@ const fromDetail = (d: ArticleDetail): ArticleListItem => ({
   variantId: d.variantId, articleCode: d.articleCode, displayName: d.displayName, articleType: d.articleType,
   brand: d.brand, material: d.material, colour: d.colour, colourHex: d.colourHex,
   size: d.size, avgCost: d.avgCost, lastBuyingPrice: d.lastBuyingPrice,
-  sellingPrice: d.sellingPrice, qtyOnHand: d.qtyOnHand,
+  sellingPrice: d.sellingPrice, qtyOnHand: d.qtyOnHand, status: d.status, photoUrl: d.photoUrl,
 })
 
 export function ReceiveStockPage({ onBack, initialVariantId }: {

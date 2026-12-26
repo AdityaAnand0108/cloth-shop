@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
 import java.util.HashMap;
@@ -33,14 +34,17 @@ public class InventoryService {
     private final StockLedgerRepository ledgerRepo;
     private final LocationRepository locationRepo;
     private final String defaultLocationCode;
+    private final JdbcTemplate jdbc;
 
     public InventoryService(InventoryStockRepository stockRepo,
                             StockLedgerRepository ledgerRepo,
                             LocationRepository locationRepo,
+                            JdbcTemplate jdbc,
                             @Value("${app.inventory.default-location-code}") String defaultLocationCode) {
         this.stockRepo = stockRepo;
         this.ledgerRepo = ledgerRepo;
         this.locationRepo = locationRepo;
+        this.jdbc = jdbc;
         this.defaultLocationCode = defaultLocationCode;
     }
 
@@ -113,6 +117,9 @@ public class InventoryService {
             throw ApiException.badRequest("ZERO_MOVEMENT", "A stock movement of zero is not a movement");
         }
 
+        // Serialize all movements and archive decisions for this article.
+        jdbc.queryForObject("select id from product_variant where id=? for update", Long.class, variantId);
+
         InventoryStock stock = stockRepo.findByVariantIdAndLocationId(variantId, locationId)
                 .orElseGet(() -> {
                     InventoryStock fresh = new InventoryStock();
@@ -147,6 +154,19 @@ public class InventoryService {
 
         stock.setQtyOnHand(balanceAfter);
         stockRepo.save(stock);
+        stockRepo.flush();
+
+        // A variant is sold out only when every location is empty. A positive receipt
+        // or restocked return clears the clock and revives the same immutable code.
+        BigDecimal total = jdbc.queryForObject(
+                "select coalesce(sum(qty_on_hand),0) from inventory_stock where variant_id=?",
+                BigDecimal.class, variantId);
+        if (total != null && total.signum() > 0) {
+            jdbc.update("update product_variant set zero_since=null, awaiting_restock=false, status='ACTIVE', archived_at=null, archive_reason=null, archived_by=null where id=?",
+                    variantId);
+        } else {
+            jdbc.update("update product_variant set zero_since=coalesce(zero_since,now()) where id=?", variantId);
+        }
 
         return balanceAfter;
     }

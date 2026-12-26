@@ -46,13 +46,15 @@ public class ArticleService {
     private final WholesalerRepository wholesalers;
     private final StaffRepository staff;
     private final JdbcTemplate jdbc;
+    private final ArticlePhotoService photos;
 
     public ArticleService(ArticleTypeRepository articleTypes, BrandRepository brands,
                           MaterialRepository materials, ColourRepository colours,
                           ClothingSizeRepository sizes, ProductRepository products,
                           ProductVariantRepository variants, ArticleCodeGenerator codeGenerator,
                           InventoryService inventory, StockLedgerRepository ledger,
-                          WholesalerRepository wholesalers, StaffRepository staff, JdbcTemplate jdbc) {
+                          WholesalerRepository wholesalers, StaffRepository staff, JdbcTemplate jdbc,
+                          ArticlePhotoService photos) {
         this.articleTypes = articleTypes;
         this.brands = brands;
         this.materials = materials;
@@ -66,6 +68,7 @@ public class ArticleService {
         this.wholesalers = wholesalers;
         this.staff = staff;
         this.jdbc = jdbc;
+        this.photos = photos;
     }
 
     // ------------------------------------------------------------------
@@ -373,7 +376,7 @@ public class ArticleService {
         variant.setAvgCost(request.buyingPrice());   // first lot sets the average
         variant.setSellingPrice(request.sellingPrice());
         if (request.reorderLevel() != null) variant.setReorderLevel(request.reorderLevel());
-        variants.save(variant);
+        variants.saveAndFlush(variant);
 
         BigDecimal balance = inventory.post(variant.getId(), location.getId(),
                 MovementType.OPENING_STOCK, request.quantity(), request.buyingPrice(),
@@ -405,7 +408,7 @@ public class ArticleService {
             variant.setSellingPrice(request.sellingPrice());
             sellingPriceChanged = true;
         }
-        variants.save(variant);
+        variants.saveAndFlush(variant);
 
         // unit_cost records what THIS lot actually cost, so the averaging stays reversible.
         BigDecimal balance = inventory.post(variant.getId(), location.getId(),
@@ -428,10 +431,11 @@ public class ArticleService {
     public Page<ArticleListItem> list(ArticleFilter filter, Pageable pageable) {
         Page<ProductVariant> page = variants.search(
                 filter.q(), filter.articleTypeId(), filter.brandId(),
-                filter.materialId(), filter.colourId(), filter.sizeId(), pageable);
+                filter.materialId(), filter.colourId(), filter.sizeId(), filter.view(), filter.stock(), pageable);
 
         Map<Long, BigDecimal> stock = inventory.onHandByVariant(
                 page.getContent().stream().map(ProductVariant::getId).toList());
+        Map<Long, String> photoUrls = photos.urlsFor(page.getContent());
 
         return page.map(v -> new ArticleListItem(
                 v.getId(),
@@ -446,14 +450,15 @@ public class ArticleService {
                 v.getAvgCost(),
                 v.getLastBuyingPrice(),
                 v.getSellingPrice(),
-                stock.getOrDefault(v.getId(), BigDecimal.ZERO)));
+                stock.getOrDefault(v.getId(), BigDecimal.ZERO),
+                v.getStatus(), photoUrls.get(v.getId())));
     }
 
     @Transactional(readOnly = true)
     public ArticleSearchSummary summarize(ArticleFilter filter) {
         List<ArticleSummaryRow> rows = variants.summarizeSearch(
                 filter.q(), filter.articleTypeId(), filter.brandId(), filter.materialId(),
-                filter.colourId(), filter.sizeId());
+                filter.colourId(), filter.sizeId(), filter.view(), filter.stock());
         Map<Long, BigDecimal> stock = new java.util.HashMap<>();
         List<Long> ids = rows.stream().map(ArticleSummaryRow::variantId).toList();
         for (int start = 0; start < ids.size(); start += 500) {
@@ -528,6 +533,11 @@ public class ArticleService {
                 product.getHsnCode(),
                 v.getStatus(),
                 v.getCreatedAt(),
+                v.getZeroSince(),
+                v.isAwaitingRestock(),
+                v.getArchivedAt(),
+                v.getArchiveReason(),
+                photos.urlFor(v),
                 v.getAvgCost(),
                 v.getLastBuyingPrice(),
                 v.getSellingPrice(),

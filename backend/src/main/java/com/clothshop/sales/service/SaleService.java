@@ -177,6 +177,9 @@ public class SaleService {
             BigDecimal qty = requested.qty();
             BigDecimal unitPrice = money(requested.unitPrice());
             boolean historicalImport = request.createdAt() != null && Boolean.FALSE.equals(request.affectInventory());
+            if (!historicalImport && !"ACTIVE".equals(v.getStatus())) {
+                throw ApiException.badRequest("ARTICLE_ARCHIVED", "Article " + v.getArticleCode() + " is archived. Restock it before selling.");
+            }
             BigDecimal unitCost = historicalImport && requested.historicalUnitCost() != null
                     ? requested.historicalUnitCost() : v.getAvgCost();
             BigDecimal lineTotal = money(unitPrice.multiply(qty));

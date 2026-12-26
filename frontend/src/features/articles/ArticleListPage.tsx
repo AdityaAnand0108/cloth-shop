@@ -5,6 +5,7 @@ import { ArticleTable } from './ArticleTable'
 
 export const NO_FILTERS: ArticleFilters = {
   q: '', articleTypeId: '', brandId: '', materialId: '', colourId: '', sizeId: '',
+  view: 'ACTIVE', stock: 'ALL',
 }
 
 /**
@@ -72,7 +73,8 @@ export function ArticleListPage({ onBack, onSelect, onEdit, filters, setFilters 
     setPage(0)
     setFilters(f => ({ ...f, ...patch }))
   }
-  const anyFilter = Object.values(filters).some(Boolean)
+  const anyFilter = Boolean(filters.q || filters.articleTypeId || filters.brandId || filters.materialId
+    || filters.colourId || filters.sizeId || filters.view !== 'ACTIVE' || filters.stock !== 'ALL')
   const pageSize = 200
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const firstVisible = total === 0 ? 0 : page * pageSize + 1
@@ -103,6 +105,21 @@ export function ArticleListPage({ onBack, onSelect, onEdit, filters, setFilters 
         </label>
 
         <div className="grid">
+          <label className="field">
+            <span>Current stock</span>
+            <select value={filters.stock} onChange={e => set({ stock: e.target.value as ArticleFilters['stock'] })}>
+              <option value="ALL">All stock levels</option>
+              <option value="IN_STOCK">In stock only</option>
+              <option value="OUT_OF_STOCK">Out of stock only</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>Catalogue</span>
+            <select value={filters.view} onChange={e => set({ view: e.target.value as ArticleFilters['view'] })}>
+              <option value="ACTIVE">Current articles</option>
+              <option value="ARCHIVED">Archived articles</option>
+            </select>
+          </label>
           <label className="field">
             <span>Type of article</span>
             <select
@@ -190,7 +207,10 @@ export function ArticleListPage({ onBack, onSelect, onEdit, filters, setFilters 
         </div>
         <div className="search-summary-metrics">
           <SummaryMetric label="Matching variants" value={summary?.matchingVariants ?? '—'} />
-          <SummaryMetric label="Variants in stock" value={summary?.inStockVariants ?? '—'} />
+          <button type="button" className="search-summary-metric stock-filter-button" aria-pressed={filters.stock === 'IN_STOCK'}
+            onClick={() => set({ stock: filters.stock === 'IN_STOCK' ? 'ALL' : 'IN_STOCK' })}>
+            <span className="stat-label">Variants in stock · click to filter</span><strong>{summary?.inStockVariants ?? '—'}</strong>
+          </button>
           <SummaryMetric label="Units on hand" value={summary?.unitsOnHand ?? '—'} />
           <div className="search-summary-detail">
             <span className="stat-label">Sizes</span>

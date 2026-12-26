@@ -228,11 +228,16 @@ public final class ArticleDtos {
             Long brandId,
             Long materialId,
             Long colourId,
-            Long sizeId
+            Long sizeId,
+            String view,
+            String stock
     ) {
         /** Null and blank are the same thing to the query, so normalise once here. */
         public ArticleFilter {
             q = (q == null) ? "" : q.trim();
+            view = "ARCHIVED".equalsIgnoreCase(view) ? "ARCHIVED" : "ACTIVE";
+            stock = "IN_STOCK".equalsIgnoreCase(stock) ? "IN_STOCK"
+                    : "OUT_OF_STOCK".equalsIgnoreCase(stock) ? "OUT_OF_STOCK" : "ALL";
         }
     }
 
@@ -249,7 +254,9 @@ public final class ArticleDtos {
             BigDecimal avgCost,
             BigDecimal lastBuyingPrice,
             BigDecimal sellingPrice,
-            BigDecimal qtyOnHand
+            BigDecimal qtyOnHand,
+            String status,
+            String photoUrl
     ) {
     }
 
@@ -287,6 +294,11 @@ public final class ArticleDtos {
             String hsnCode,
             String status,
             Instant createdAt,
+            Instant zeroSince,
+            boolean awaitingRestock,
+            Instant archivedAt,
+            String archiveReason,
+            String photoUrl,
 
             // what it cost and what it sells for
             BigDecimal avgCost,

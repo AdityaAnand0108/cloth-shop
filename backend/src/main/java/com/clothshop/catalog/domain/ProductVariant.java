@@ -3,6 +3,7 @@ package com.clothshop.catalog.domain;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -15,6 +16,7 @@ import java.time.Instant;
 @Table(name = "product_variant")
 @Getter
 @Setter
+@DynamicUpdate
 public class ProductVariant {
 
     @Id
@@ -63,6 +65,21 @@ public class ProductVariant {
 
     @Column(nullable = false, length = 16)
     private String status = "ACTIVE";
+
+    @Column(name = "zero_since")
+    private Instant zeroSince;
+
+    @Column(name = "awaiting_restock", nullable = false)
+    private boolean awaitingRestock;
+
+    @Column(name = "archived_at")
+    private Instant archivedAt;
+
+    @Column(name = "archive_reason", length = 255)
+    private String archiveReason;
+
+    @Column(name = "archived_by", length = 128)
+    private String archivedBy;
 
     @Version
     private Long version;

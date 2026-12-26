@@ -12,6 +12,7 @@ export function ArticleTable({ items, onSelect, onEdit }: {
       <table>
         <thead>
           <tr>
+            <th>Photo</th>
             <th>Code</th>
             <th>Article</th>
             <th>Colour</th>
@@ -25,6 +26,7 @@ export function ArticleTable({ items, onSelect, onEdit }: {
         <tbody>
           {items.map(a => (
             <tr key={a.variantId}>
+              <td>{a.photoUrl ? <img className="article-thumb" src={a.photoUrl} alt={`${a.displayName} in ${a.colour}`} /> : <span className="muted small">No photo</span>}</td>
               <td>
                 <button type="button" className="code-link" onClick={() => onSelect(a.variantId)}>
                   {a.articleCode}

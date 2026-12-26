@@ -25,7 +25,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: {
-      'Content-Type': 'application/json',
+      ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       Authorization: `Bearer ${token}`,
       ...(init?.headers ?? {}),
     },
@@ -112,6 +112,20 @@ export const api = {
     request<import('./types').OwnerUseResponse>(`/articles/${variantId}/owner-use`, {
       method: 'POST', body: JSON.stringify({ quantity, owner, note }),
     }),
+
+  uploadArticlePhoto: (variantId: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<{ url: string }>(`/articles/${variantId}/photo`, { method: 'POST', body: form })
+  },
+  deleteArticlePhoto: (variantId: number) =>
+    request<void>(`/articles/${variantId}/photo`, { method: 'DELETE' }),
+  archiveArticle: (variantId: number, reason: string) =>
+    request<void>(`/articles/${variantId}/archive`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  restoreArticle: (variantId: number) =>
+    request<void>(`/articles/${variantId}/restore`, { method: 'POST' }),
+  setAwaitingRestock: (variantId: number, awaiting: boolean) =>
+    request<void>(`/articles/${variantId}/awaiting-restock`, { method: 'PATCH', body: JSON.stringify({ awaiting }) }),
 
   article: (variantId: number) => request<ArticleDetail>(`/articles/${variantId}`),
   articleByCode: (code: string) => request<ArticleDetail>(`/articles/by-code/${encodeURIComponent(code)}`),

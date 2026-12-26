@@ -80,6 +80,9 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
               and (:materialId    is null or p.material.id    = :materialId)
               and (:colourId      is null or v.colour.id      = :colourId)
               and (:sizeId        is null or v.size.id        = :sizeId)
+              and ((:view = 'ARCHIVED' and v.status = 'ARCHIVED') or (:view <> 'ARCHIVED' and v.status = 'ACTIVE'))
+              and (:stock = 'ALL' or (:stock = 'IN_STOCK' and (select coalesce(sum(s.qtyOnHand), 0) from InventoryStock s where s.variantId = v.id) > 0)
+                  or (:stock = 'OUT_OF_STOCK' and (select coalesce(sum(s.qtyOnHand), 0) from InventoryStock s where s.variantId = v.id) <= 0))
             """,
             countQuery = """
             select count(v) from ProductVariant v
@@ -91,6 +94,9 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
               and (:materialId    is null or p.material.id    = :materialId)
               and (:colourId      is null or v.colour.id      = :colourId)
               and (:sizeId        is null or v.size.id        = :sizeId)
+              and ((:view = 'ARCHIVED' and v.status = 'ARCHIVED') or (:view <> 'ARCHIVED' and v.status = 'ACTIVE'))
+              and (:stock = 'ALL' or (:stock = 'IN_STOCK' and (select coalesce(sum(s.qtyOnHand), 0) from InventoryStock s where s.variantId = v.id) > 0)
+                  or (:stock = 'OUT_OF_STOCK' and (select coalesce(sum(s.qtyOnHand), 0) from InventoryStock s where s.variantId = v.id) <= 0))
             """)
     Page<ProductVariant> search(@Param("q") String q,
                                 @Param("articleTypeId") Long articleTypeId,
@@ -98,6 +104,8 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
                                 @Param("materialId") Long materialId,
                                 @Param("colourId") Long colourId,
                                 @Param("sizeId") Long sizeId,
+                                @Param("view") String view,
+                                @Param("stock") String stock,
                                 Pageable pageable);
 
     @Query("""
@@ -112,6 +120,9 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
               and (:materialId is null or p.material.id = :materialId)
               and (:colourId is null or v.colour.id = :colourId)
               and (:sizeId is null or v.size.id = :sizeId)
+              and ((:view = 'ARCHIVED' and v.status = 'ARCHIVED') or (:view <> 'ARCHIVED' and v.status = 'ACTIVE'))
+              and (:stock = 'ALL' or (:stock = 'IN_STOCK' and (select coalesce(sum(s.qtyOnHand), 0) from InventoryStock s where s.variantId = v.id) > 0)
+                  or (:stock = 'OUT_OF_STOCK' and (select coalesce(sum(s.qtyOnHand), 0) from InventoryStock s where s.variantId = v.id) <= 0))
             order by v.size.sortOrder, v.colour.sortOrder
             """)
     List<ArticleSummaryRow> summarizeSearch(@Param("q") String q,
@@ -119,5 +130,7 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
                                             @Param("brandId") Long brandId,
                                             @Param("materialId") Long materialId,
                                             @Param("colourId") Long colourId,
-                                            @Param("sizeId") Long sizeId);
+                                            @Param("sizeId") Long sizeId,
+                                            @Param("view") String view,
+                                            @Param("stock") String stock);
 }

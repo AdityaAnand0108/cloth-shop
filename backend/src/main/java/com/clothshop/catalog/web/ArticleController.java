@@ -20,6 +20,8 @@ import com.clothshop.catalog.dto.ArticleDtos.StockAdjustmentResponse;
 import com.clothshop.catalog.dto.ArticleDtos.OwnerUseRequest;
 import com.clothshop.catalog.dto.ArticleDtos.OwnerUseResponse;
 import com.clothshop.catalog.service.ArticleService;
+import com.clothshop.catalog.service.ArticlePhotoService;
+import com.clothshop.catalog.service.ArticleLifecycleService;
 import com.clothshop.platform.service.IdempotencyService;
 import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -27,6 +29,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -36,10 +40,15 @@ public class ArticleController {
 
     private final ArticleService articles;
     private final IdempotencyService idempotency;
+    private final ArticlePhotoService photos;
+    private final ArticleLifecycleService lifecycle;
 
-    public ArticleController(ArticleService articles, IdempotencyService idempotency) {
+    public ArticleController(ArticleService articles, IdempotencyService idempotency, ArticlePhotoService photos,
+                             ArticleLifecycleService lifecycle) {
         this.articles = articles;
         this.idempotency = idempotency;
+        this.photos = photos;
+        this.lifecycle = lifecycle;
     }
 
     /** Live code preview under the form, plus the duplicate warning. */
@@ -110,6 +119,34 @@ public class ArticleController {
         return articles.recordOwnerUse(id, request);
     }
 
+    @PostMapping(value = "/{id}/photo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ArticlePhotoService.PhotoResponse uploadPhoto(@PathVariable Long id, @RequestPart("file") MultipartFile file) {
+        return photos.upload(id, file);
+    }
+
+    @DeleteMapping("/{id}/photo")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deletePhoto(@PathVariable Long id) { photos.remove(id); }
+
+    public record ArchiveRequest(String reason) {}
+    public record AwaitingRestockRequest(boolean awaiting) {}
+
+    @PostMapping("/{id}/archive")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void archive(@PathVariable Long id, @RequestBody ArchiveRequest request) {
+        lifecycle.archive(id, request.reason());
+    }
+
+    @PostMapping("/{id}/restore")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void restore(@PathVariable Long id) { lifecycle.restore(id); }
+
+    @PatchMapping("/{id}/awaiting-restock")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void awaitingRestock(@PathVariable Long id, @RequestBody AwaitingRestockRequest request) {
+        lifecycle.setAwaitingRestock(id, request.awaiting());
+    }
+
     /** Everything known about one article, for deciding what to charge for it. */
     @GetMapping("/{id}")
     public ArticleDetail detail(@PathVariable Long id) {
@@ -127,10 +164,12 @@ public class ArticleController {
                                       @RequestParam(required = false) Long materialId,
                                       @RequestParam(required = false) Long colourId,
                                       @RequestParam(required = false) Long sizeId,
+                                      @RequestParam(defaultValue = "ACTIVE") String view,
+                                      @RequestParam(defaultValue = "ALL") String stock,
                                       @RequestParam(defaultValue = "0") int page,
                                       @RequestParam(defaultValue = "25") int size) {
 
-        ArticleFilter filter = new ArticleFilter(q, articleTypeId, brandId, materialId, colourId, sizeId);
+        ArticleFilter filter = new ArticleFilter(q, articleTypeId, brandId, materialId, colourId, sizeId, view, stock);
         return articles.list(filter, PageRequest.of(page, Math.min(size, 200),
                 Sort.by(Sort.Direction.DESC, "id")));
     }
@@ -141,7 +180,9 @@ public class ArticleController {
                                         @RequestParam(required = false) Long brandId,
                                         @RequestParam(required = false) Long materialId,
                                         @RequestParam(required = false) Long colourId,
-                                        @RequestParam(required = false) Long sizeId) {
-        return articles.summarize(new ArticleFilter(q, articleTypeId, brandId, materialId, colourId, sizeId));
+                                        @RequestParam(required = false) Long sizeId,
+                                        @RequestParam(defaultValue = "ACTIVE") String view,
+                                        @RequestParam(defaultValue = "ALL") String stock) {
+        return articles.summarize(new ArticleFilter(q, articleTypeId, brandId, materialId, colourId, sizeId, view, stock));
     }
 }

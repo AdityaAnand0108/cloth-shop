@@ -42,6 +42,10 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveS
   const [reorderLevelInput, setReorderLevelInput] = useState('')
   const [savingReorderLevel, setSavingReorderLevel] = useState(false)
   const [reorderMessage, setReorderMessage] = useState<string | null>(null)
+  const [actionBusy, setActionBusy] = useState(false)
+  const [actionMessage, setActionMessage] = useState<string | null>(null)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [archiveReason, setArchiveReason] = useState('')
 
   useEffect(() => {
     setDetail(null)
@@ -81,6 +85,63 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveS
     finally { setSavingReorderLevel(false) }
   }
 
+  async function refreshArticle() {
+    const fresh = await api.article(variantId)
+    setDetail(fresh)
+  }
+
+  async function changePhoto(file: File | undefined) {
+    if (!file) return
+    setActionBusy(true); setActionMessage(null)
+    try {
+      await api.uploadArticlePhoto(variantId, file)
+      await refreshArticle()
+      setActionMessage('Photo saved for this colour and all its sizes.')
+    } catch (e) { setActionMessage(e instanceof Error ? e.message : 'Could not upload photo.') }
+    finally { setActionBusy(false) }
+  }
+
+  async function removePhoto() {
+    setActionBusy(true); setActionMessage(null)
+    try {
+      await api.deleteArticlePhoto(variantId)
+      await refreshArticle()
+      setActionMessage('Photo removed.')
+    } catch (e) { setActionMessage(e instanceof Error ? e.message : 'Could not remove photo.') }
+    finally { setActionBusy(false) }
+  }
+
+  async function setRestockPlan(awaiting: boolean) {
+    setActionBusy(true); setActionMessage(null)
+    try {
+      await api.setAwaitingRestock(variantId, awaiting)
+      await refreshArticle()
+      setActionMessage(awaiting ? 'This article will stay listed while awaiting restock.' : 'The 15-day sold-out rule is active.')
+    } catch (e) { setActionMessage(e instanceof Error ? e.message : 'Could not update the restock plan.') }
+    finally { setActionBusy(false) }
+  }
+
+  async function archiveArticle() {
+    setActionBusy(true); setActionMessage(null)
+    try {
+      await api.archiveArticle(variantId, archiveReason.trim())
+      await refreshArticle()
+      setArchiveOpen(false); setArchiveReason('')
+      setActionMessage('Article archived. Its code, sales, and stock history are retained.')
+    } catch (e) { setActionMessage(e instanceof Error ? e.message : 'Could not archive article.') }
+    finally { setActionBusy(false) }
+  }
+
+  async function restoreArticle() {
+    setActionBusy(true); setActionMessage(null)
+    try {
+      await api.restoreArticle(variantId)
+      await refreshArticle()
+      setActionMessage('Article restored and marked as awaiting restock.')
+    } catch (e) { setActionMessage(e instanceof Error ? e.message : 'Could not restore article.') }
+    finally { setActionBusy(false) }
+  }
+
   return (
     <Shell onBack={onBack}>
       <header className="detail-head">
@@ -102,6 +163,23 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveS
         </div>
       </header>
 
+      <section className="card article-identity-card">
+        <div>
+          {d.photoUrl ? <img className="article-photo-large" src={d.photoUrl} alt={`${d.displayName} in ${d.colour}`} />
+            : <div className="article-photo-empty">No photo for {d.colour}</div>}
+        </div>
+        <div>
+          <h2 className="section-title">Identify this article</h2>
+          <p><strong>{d.articleCode}</strong> · {d.colour} · {d.size}</p>
+          <p className="muted small">The photo is shared by all sizes of this colour.</p>
+          <label className="field"><span>{d.photoUrl ? 'Replace photo' : 'Add photo'}</span>
+            <input type="file" accept="image/jpeg,image/png" disabled={actionBusy} onChange={event => { void changePhoto(event.target.files?.[0]); event.target.value = '' }} />
+          </label>
+          {d.photoUrl && <button type="button" className="ghost small-btn" disabled={actionBusy} onClick={() => void removePhoto()}>Remove photo</button>}
+          {actionMessage && <p role="status" className="muted small">{actionMessage}</p>}
+        </div>
+      </section>
+
       <div className="sell-strip">
         <div className="sell-strip-price">
           <span className="stat-label">Selling price</span>
@@ -112,10 +190,36 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveS
             ? 'Nothing on the shelf'
             : `${qty(d.qtyOnHand)} on the shelf`}
         </span>
-        <AddToCartButton variantId={d.variantId} qtyOnHand={Number(d.qtyOnHand)} size="full" />
+        {d.status === 'ACTIVE' && <AddToCartButton variantId={d.variantId} qtyOnHand={Number(d.qtyOnHand)} size="full" />}
         <button type="button" onClick={() => onReceiveStock(d.variantId)}>Receive stock</button>
         <button type="button" onClick={() => onEdit(d.variantId)}>Edit article</button>
       </div>
+
+      <section className="card">
+        <h2 className="section-title">Catalogue status</h2>
+        {d.zeroSince && <p className="muted small">Sold out since {onDate(d.zeroSince)}. {d.awaitingRestock ? 'Kept for planned restock.' : 'Automatically archived after 15 days without stock.'}</p>}
+        {d.status === 'ARCHIVED' ? <>
+          <p>Archived {onDate(d.archivedAt)} · {d.archiveReason ?? 'No reason recorded'}</p>
+          <button type="button" disabled={actionBusy} onClick={() => void restoreArticle()}>Restore to catalogue</button>
+        </> : <div className="row-actions">
+          {d.qtyOnHand <= 0 && <label className="inline-check"><input type="checkbox" checked={d.awaitingRestock} disabled={actionBusy}
+            onChange={event => void setRestockPlan(event.target.checked)} /> Awaiting restock · keep listed</label>}
+          <button type="button" className="ghost" disabled={actionBusy || d.qtyOnHand > 0} onClick={() => setArchiveOpen(true)}>Archive article</button>
+          {d.qtyOnHand > 0 && <span className="muted small">Stock must reach zero before archiving.</span>}
+        </div>}
+      </section>
+
+      {archiveOpen && <div className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setArchiveOpen(false) }}>
+        <form className="modal" role="dialog" aria-modal="true" aria-labelledby="archive-title" onSubmit={event => { event.preventDefault(); void archiveArticle() }}>
+          <h2 id="archive-title">Archive this article?</h2>
+          {d.photoUrl && <img className="article-photo-preview" src={d.photoUrl} alt={`${d.displayName} in ${d.colour}`} />}
+          <p><strong>{d.articleCode}</strong> · {d.displayName} · {d.colour} · {d.size} · {qty(d.qtyOnHand)} in stock</p>
+          <p className="muted small">It will leave the current list. Its code, bills, returns, and stock history remain available.</p>
+          <label className="field"><span>Reason for archiving</span><input autoFocus required maxLength={255} value={archiveReason} onChange={event => setArchiveReason(event.target.value)} /></label>
+          <div className="actions"><button className="primary" disabled={actionBusy || !archiveReason.trim()} type="submit">{actionBusy ? 'Archiving…' : 'Archive article'}</button>
+            <button className="ghost" type="button" onClick={() => setArchiveOpen(false)}>Cancel</button></div>
+        </form>
+      </div>}
 
       {notes.length > 0 && (
         <div className="notes">
