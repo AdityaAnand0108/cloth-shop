@@ -1142,7 +1142,7 @@ tbody tr:hover { background: #f8fbff; }
 .chip { background: #eef3f8; color: #4b5b6d; }
 
 /* Dashboard is the reference page for the rest of the app's visual rhythm. */
-.dashboard-head { width: calc(100% + 60px); margin: -28px -30px 0; padding: 16px max(30px, calc((100% - 1520px) / 2)); min-height: 76px; background: #08090b; color: white; }
+.dashboard-head { width: calc(100% + 60px); margin: -28px -30px 0; padding: 16px max(30px, calc((100% - 1520px) / 2)); padding-left: max(30px, calc((100% - 1520px) / 2 + 30px)); min-height: 76px; background: #08090b; color: white; }
 .dashboard-head h1 { color: white; font-size: 24px; letter-spacing: -.02em; }
 .dashboard-head .muted { color: #b7bec8; }
 .dashboard-head .dashboard-tools { gap: 14px; }
