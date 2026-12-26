@@ -285,6 +285,12 @@ button.ghost:hover:not(:disabled) { background: var(--surface-2); box-shadow: no
 }
 .banner.ok { background: var(--success-soft); border-color: #bfe6d4; color: var(--success); }
 .banner.err { background: var(--danger-soft); border-color: #f3c3cb; color: var(--danger); }
+.banner.warn { background: var(--warning-soft); border-color: #ead7a4; color: #6f510b; }
+.banner.warn p { margin: 4px 0 0; }
+.article-edit-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.article-edit-page td select { min-width: 125px; }
+.article-edit-history td { vertical-align: top; }
+@media (max-width: 650px) { .article-edit-fields { grid-template-columns: 1fr; } }
 
 /* ---------- table ---------- */
 .table-scroll { overflow-x: auto; margin: 0 -4px; }

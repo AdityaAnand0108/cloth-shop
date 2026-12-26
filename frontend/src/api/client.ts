@@ -100,8 +100,10 @@ export const api = {
     }),
 
   articleEditGroup: (variantId: number) => request<ArticleEditGroup>(`/articles/${variantId}/edit-group`),
-  updateArticleEditGroup: (variantId: number, variants: Array<{ variantId: number; sellingPrice: number; reorderLevel: number }>) =>
-    request<void>(`/articles/${variantId}/edit-group`, { method: 'PUT', body: JSON.stringify({ variants }) }),
+  updateArticleEditGroup: (variantId: number, body: {
+    displayName: string; articleTypeId: number; brandId: number; materialId: number; reason: string
+    variants: Array<{ variantId: number; colourId: number; sizeId: number; sellingPrice: number; reorderLevel: number }>
+  }) => request<void>(`/articles/${variantId}/edit-group`, { method: 'PUT', body: JSON.stringify(body) }),
   adjustArticleStock: (variantId: number, quantityOnHand: number, reason: string) =>
     request<{ qtyOnHand: number }>(`/articles/${variantId}/adjustment`, {
       method: 'POST', body: JSON.stringify({ quantityOnHand, reason }),

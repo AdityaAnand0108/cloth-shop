@@ -16,6 +16,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -42,13 +45,14 @@ public class ArticleService {
     private final StockLedgerRepository ledger;
     private final WholesalerRepository wholesalers;
     private final StaffRepository staff;
+    private final JdbcTemplate jdbc;
 
     public ArticleService(ArticleTypeRepository articleTypes, BrandRepository brands,
                           MaterialRepository materials, ColourRepository colours,
                           ClothingSizeRepository sizes, ProductRepository products,
                           ProductVariantRepository variants, ArticleCodeGenerator codeGenerator,
                           InventoryService inventory, StockLedgerRepository ledger,
-                          WholesalerRepository wholesalers, StaffRepository staff) {
+                          WholesalerRepository wholesalers, StaffRepository staff, JdbcTemplate jdbc) {
         this.articleTypes = articleTypes;
         this.brands = brands;
         this.materials = materials;
@@ -61,6 +65,7 @@ public class ArticleService {
         this.ledger = ledger;
         this.wholesalers = wholesalers;
         this.staff = staff;
+        this.jdbc = jdbc;
     }
 
     // ------------------------------------------------------------------
@@ -73,8 +78,8 @@ public class ArticleService {
                 request.colourId(), request.sizeId());
         String code = codeGenerator.generate(sel.type(), sel.brand(), sel.material(), sel.colour(), sel.size());
 
-        return variants.findByArticleCode(code)
-                .map(v -> new PreviewResponse(code, true, describe(v)))
+        return existingVariant(sel, code)
+                .map(v -> new PreviewResponse(v.getArticleCode(), true, describe(v)))
                 .orElseGet(() -> new PreviewResponse(code, false, null));
     }
 
@@ -107,7 +112,7 @@ public class ArticleService {
                 .getName();
 
         String code = codeGenerator.generate(sel.type(), sel.brand(), sel.material(), sel.colour(), sel.size());
-        Optional<ProductVariant> existing = variants.findByArticleCode(code);
+        Optional<ProductVariant> existing = existingVariant(sel, code);
         Location location = inventory.defaultLocation();
 
         if (existing.isPresent() && request.mode() == AddMode.CREATE) {
@@ -148,7 +153,7 @@ public class ArticleService {
             Selection selection = selections.get(i);
             String code = codeGenerator.generate(selection.type(), selection.brand(),
                     selection.material(), selection.colour(), selection.size());
-            Optional<ProductVariant> existing = variants.findByArticleCode(code);
+            Optional<ProductVariant> existing = existingVariant(selection, code);
             if (existing.isPresent() && line.mode() == AddMode.CREATE) {
                 throw ApiException.conflict("ARTICLE_EXISTS",
                         "Article " + code + " already exists. Review the selected sizes and try again.",
@@ -198,7 +203,7 @@ public class ArticleService {
             if (!seenCodes.add(code)) {
                 throw ApiException.badRequest("DUPLICATE_VARIANT", "The receipt contains the same article more than once: " + code);
             }
-            AddMode mode = variants.findByArticleCode(code).isPresent() ? AddMode.ADD_STOCK : AddMode.CREATE;
+            AddMode mode = existingVariant(sel, code).isPresent() ? AddMode.ADD_STOCK : AddMode.CREATE;
             String purchaseReference = line.purchaseReference() == null || line.purchaseReference().isBlank()
                     ? reference : line.purchaseReference().trim();
             added.add(add(new AddArticleRequest(sel.type().getId(), sel.brand().getId(), sel.material().getId(),
@@ -229,33 +234,95 @@ public class ArticleService {
         group.addAll(variants.findSiblings(current.getProduct().getId(), current.getId()));
         Map<Long, BigDecimal> stock = inventory.onHandByVariant(group.stream().map(ProductVariant::getId).toList());
         List<EditableVariant> rows = group.stream().map(v -> new EditableVariant(v.getId(), v.getArticleCode(),
-                v.getColour().getName(), v.getColour().getHex(), v.getSize().getName(), v.getAvgCost(),
+                v.getColour().getId(), v.getColour().getName(), v.getColour().getHex(),
+                v.getSize().getId(), v.getSize().getName(), v.getAvgCost(),
                 v.getSellingPrice(), v.getReorderLevel(), stock.getOrDefault(v.getId(), BigDecimal.ZERO))).toList();
         Product p = current.getProduct();
-        return new ArticleGroup(p.getId(), p.getDisplayName(), p.getArticleType().getName(), p.getBrand().getName(),
-                p.getMaterial().getName(), rows);
+        boolean hasSales = jdbc.queryForObject("select exists(select 1 from sale_line sl join product_variant pv on pv.id=sl.variant_id where pv.product_id=?)", Boolean.class, p.getId());
+        List<ArticleChange> history = jdbc.query("select ac.id, ac.variant_id, ac.field_name, ac.old_value, ac.new_value, ac.reason, " +
+                        "coalesce(s.name, ac.auth_subject) as changed_by, ac.changed_at from article_change ac " +
+                        "left join staff s on s.auth_subject=ac.auth_subject where ac.product_id=? order by ac.changed_at desc, ac.id desc limit 100",
+                (rs, n) -> new ArticleChange(rs.getLong("id"), rs.getObject("variant_id", Long.class),
+                        rs.getString("field_name"), rs.getString("old_value"), rs.getString("new_value"),
+                        rs.getString("reason"), rs.getString("changed_by"), rs.getTimestamp("changed_at").toInstant()), p.getId());
+        return new ArticleGroup(p.getId(), p.getDisplayName(), p.getArticleType().getId(), p.getArticleType().getName(),
+                p.getBrand().getId(), p.getBrand().getName(), p.getMaterial().getId(), p.getMaterial().getName(),
+                hasSales, rows, history);
     }
 
     @Transactional
     public void updateGroup(Long variantId, UpdateArticleGroupRequest request) {
-        ProductVariant selected = variants.findById(variantId).orElseThrow(() -> ApiException.notFound("Article"));
-        Set<Long> expected = variants.findSiblings(selected.getProduct().getId(), selected.getId()).stream()
-                .map(ProductVariant::getId).collect(Collectors.toSet());
-        expected.add(selected.getId());
+        ProductVariant selected = variants.findDetailById(variantId).orElseThrow(() -> ApiException.notFound("Article"));
+        Product product = selected.getProduct();
+        List<ProductVariant> group = new java.util.ArrayList<>(variants.findSiblings(product.getId(), selected.getId()));
+        group.add(selected);
+        Map<Long, ProductVariant> byId = group.stream().collect(Collectors.toMap(ProductVariant::getId, v -> v));
+        Set<Long> expected = byId.keySet();
         Set<Long> seen = new HashSet<>();
+        Set<String> combinations = new HashSet<>();
+        Map<String, Long> currentCombinations = group.stream().collect(Collectors.toMap(
+                v -> v.getColour().getId() + ":" + v.getSize().getId(), ProductVariant::getId));
+        ArticleType type = articleTypes.findById(request.articleTypeId()).orElseThrow(() -> ApiException.notFound("Article type"));
+        Brand brand = brands.findById(request.brandId()).orElseThrow(() -> ApiException.notFound("Brand"));
+        Material material = materials.findById(request.materialId()).orElseThrow(() -> ApiException.notFound("Material"));
+        products.findByArticleTypeIdAndBrandIdAndMaterialId(type.getId(), brand.getId(), material.getId())
+                .filter(other -> !other.getId().equals(product.getId())).ifPresent(other -> {
+                    throw ApiException.conflict("ARTICLE_GROUP_EXISTS", "An article with this type, brand and material already exists.", Map.of("productId", other.getId()));
+                });
+        String name = request.displayName().trim();
+        if (name.isBlank()) throw ApiException.badRequest("ARTICLE_NAME_REQUIRED", "Enter an article name.");
+        boolean identityChanged = !product.getArticleType().getId().equals(type.getId())
+                || !product.getBrand().getId().equals(brand.getId()) || !product.getMaterial().getId().equals(material.getId());
         for (EditableVariantUpdate row : request.variants()) {
+            ProductVariant variant = byId.get(row.variantId());
+            if (variant == null) throw ApiException.badRequest("WRONG_PRODUCT", "All variants must belong to the selected article group.");
+            ClothingSize size = sizes.findById(row.sizeId()).orElseThrow(() -> ApiException.notFound("Size"));
+            if (!size.getSizeGroup().getId().equals(type.getSizeGroup().getId()))
+                throw ApiException.badRequest("SIZE_GROUP_MISMATCH", "Size " + size.getName() + " is not valid for " + type.getName());
+            if (!colours.existsById(row.colourId())) throw ApiException.notFound("Colour");
+            String combination = row.colourId() + ":" + row.sizeId();
+            if (!combinations.add(combination))
+                throw ApiException.badRequest("DUPLICATE_VARIANT", "Two variants cannot have the same colour and size.");
+            Long occupiedBy = currentCombinations.get(combination);
+            if (occupiedBy != null && !occupiedBy.equals(row.variantId()))
+                throw ApiException.conflict("VARIANT_COMBINATION_OCCUPIED", "That colour and size already belongs to another article code. Choose a free combination.", Map.of("variantId", occupiedBy));
+            if (!variant.getColour().getId().equals(row.colourId()) || !variant.getSize().getId().equals(row.sizeId())) identityChanged = true;
             if (!seen.add(row.variantId())) throw ApiException.badRequest("DUPLICATE_VARIANT", "A variant appears more than once.");
-            ProductVariant variant = variants.findById(row.variantId()).orElseThrow(() -> ApiException.notFound("Article"));
-            if (!variant.getProduct().getId().equals(selected.getProduct().getId())) {
-                throw ApiException.badRequest("WRONG_PRODUCT", "All variants must belong to the selected article group.");
-            }
+        }
+        if (!seen.equals(expected)) throw ApiException.badRequest("INCOMPLETE_PRODUCT_GROUP", "Submit every size and colour in this article group.");
+        String reason = request.reason() == null ? "" : request.reason().trim();
+        if (identityChanged && reason.isBlank()) throw ApiException.badRequest("REASON_REQUIRED", "Enter a reason for the identity correction.");
+        String actor = ((Jwt) SecurityContextHolder.getContext().getAuthentication().getPrincipal()).getSubject();
+        recordChange(product.getId(), null, "displayName", product.getDisplayName(), name, reason, actor);
+        recordChange(product.getId(), null, "articleType", product.getArticleType().getName(), type.getName(), reason, actor);
+        recordChange(product.getId(), null, "brand", product.getBrand().getName(), brand.getName(), reason, actor);
+        recordChange(product.getId(), null, "material", product.getMaterial().getName(), material.getName(), reason, actor);
+        product.setDisplayName(name);
+        product.setArticleType(type);
+        product.setBrand(brand);
+        product.setMaterial(material);
+        products.save(product);
+        for (EditableVariantUpdate row : request.variants()) {
+            ProductVariant variant = byId.get(row.variantId());
+            Colour colour = colours.findById(row.colourId()).orElseThrow(() -> ApiException.notFound("Colour"));
+            ClothingSize size = sizes.findById(row.sizeId()).orElseThrow(() -> ApiException.notFound("Size"));
+            recordChange(product.getId(), variant.getId(), "colour", variant.getColour().getName(), colour.getName(), reason, actor);
+            recordChange(product.getId(), variant.getId(), "size", variant.getSize().getName(), size.getName(), reason, actor);
+            if (variant.getSellingPrice().compareTo(row.sellingPrice()) != 0)
+                recordChange(product.getId(), variant.getId(), "sellingPrice", variant.getSellingPrice().toPlainString(), row.sellingPrice().toPlainString(), reason, actor);
+            if (variant.getReorderLevel().compareTo(row.reorderLevel()) != 0)
+                recordChange(product.getId(), variant.getId(), "reorderLevel", variant.getReorderLevel().toPlainString(), row.reorderLevel().toPlainString(), reason, actor);
+            variant.setColour(colour);
+            variant.setSize(size);
             variant.setSellingPrice(row.sellingPrice());
             variant.setReorderLevel(row.reorderLevel());
             variants.save(variant);
         }
-        if (!seen.equals(expected)) {
-            throw ApiException.badRequest("INCOMPLETE_PRODUCT_GROUP", "Submit every size and colour in this article group.");
-        }
+    }
+
+    private void recordChange(Long productId, Long variantId, String field, String before, String after, String reason, String actor) {
+        if (!Objects.equals(before, after)) jdbc.update("insert into article_change(product_id,variant_id,field_name,old_value,new_value,reason,auth_subject) values (?,?,?,?,?,?,?)",
+                productId, variantId, field, before, after, reason.isBlank() ? null : reason, actor);
     }
 
     @Transactional
@@ -369,6 +436,7 @@ public class ArticleService {
         return page.map(v -> new ArticleListItem(
                 v.getId(),
                 v.getArticleCode(),
+                v.getProduct().getDisplayName(),
                 v.getProduct().getArticleType().getName(),
                 v.getProduct().getBrand().getName(),
                 v.getProduct().getMaterial().getName(),
@@ -543,6 +611,25 @@ public class ArticleService {
                 materials.findById(materialId).orElseThrow(() -> ApiException.notFound("Material")),
                 colours.findById(colourId).orElseThrow(() -> ApiException.notFound("Colour")),
                 sizes.findById(sizeId).orElseThrow(() -> ApiException.notFound("Size")));
+    }
+
+    private Optional<ProductVariant> existingVariant(Selection sel, String generatedCode) {
+        Optional<ProductVariant> byCombination = products.findByArticleTypeIdAndBrandIdAndMaterialId(
+                sel.type().getId(), sel.brand().getId(), sel.material().getId())
+                .flatMap(product -> variants.findByProductIdAndColourIdAndSizeId(
+                        product.getId(), sel.colour().getId(), sel.size().getId()));
+        if (byCombination.isPresent()) return byCombination;
+        Optional<ProductVariant> byCode = variants.findByArticleCode(generatedCode);
+        byCode.ifPresent(v -> {
+            Product p = v.getProduct();
+            if (!p.getArticleType().getId().equals(sel.type().getId())
+                    || !p.getBrand().getId().equals(sel.brand().getId())
+                    || !p.getMaterial().getId().equals(sel.material().getId())
+                    || !v.getColour().getId().equals(sel.colour().getId())
+                    || !v.getSize().getId().equals(sel.size().getId()))
+                throw ApiException.conflict("ARTICLE_CODE_RESERVED", "This code belongs to an existing article with corrected details. Use its existing code or choose a different combination.", Map.of("articleCode", generatedCode));
+        });
+        return byCode;
     }
 
     /** A jean has no size M. Stops a mismatched pair reaching the code generator. */

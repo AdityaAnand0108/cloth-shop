@@ -193,13 +193,20 @@ public final class ArticleDtos {
 
     public record ReorderLevelRequest(@NotNull @DecimalMin("0.00") BigDecimal reorderLevel) {}
 
-    public record ArticleGroup(Long productId, String displayName, String articleType, String brand,
-                               String material, List<EditableVariant> variants) {}
-    public record EditableVariant(Long variantId, String articleCode, String colour, String colourHex,
-                                  String size, BigDecimal avgCost, BigDecimal sellingPrice,
+    public record ArticleGroup(Long productId, String displayName, Long articleTypeId, String articleType,
+                               Long brandId, String brand, Long materialId, String material,
+                               boolean hasSales, List<EditableVariant> variants, List<ArticleChange> history) {}
+    public record EditableVariant(Long variantId, String articleCode, Long colourId, String colour, String colourHex,
+                                  Long sizeId, String size, BigDecimal avgCost, BigDecimal sellingPrice,
                                   BigDecimal reorderLevel, BigDecimal qtyOnHand) {}
-    public record UpdateArticleGroupRequest(@NotEmpty List<@Valid EditableVariantUpdate> variants) {}
-    public record EditableVariantUpdate(@NotNull Long variantId, @NotNull @DecimalMin("0.00") BigDecimal sellingPrice,
+    public record ArticleChange(Long id, Long variantId, String fieldName, String oldValue, String newValue,
+                                String reason, String changedBy, Instant changedAt) {}
+    public record UpdateArticleGroupRequest(@NotBlank @Size(max = 160) String displayName,
+                                            @NotNull Long articleTypeId, @NotNull Long brandId, @NotNull Long materialId,
+                                            @Size(max = 255) String reason,
+                                            @NotEmpty List<@Valid EditableVariantUpdate> variants) {}
+    public record EditableVariantUpdate(@NotNull Long variantId, @NotNull Long colourId, @NotNull Long sizeId,
+                                        @NotNull @DecimalMin("0.00") BigDecimal sellingPrice,
                                         @NotNull @DecimalMin("0.00") BigDecimal reorderLevel) {}
     public record StockAdjustmentRequest(@NotNull @DecimalMin("0.00") BigDecimal quantityOnHand,
                                          @NotBlank @Size(max = 255) String reason) {}
@@ -232,6 +239,7 @@ public final class ArticleDtos {
     public record ArticleListItem(
             Long variantId,
             String articleCode,
+            String displayName,
             String articleType,
             String brand,
             String material,

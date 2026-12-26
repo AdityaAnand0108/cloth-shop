@@ -153,6 +153,7 @@ export type ArticleFilters = {
 export type ArticleListItem = {
   variantId: number
   articleCode: string
+  displayName: string
   articleType: string
   brand: string
   material: string
@@ -227,13 +228,18 @@ export type ArticleDetail = {
 export type ArticleEditGroup = {
   productId: number
   displayName: string
+  articleTypeId: number
   articleType: string
+  brandId: number
   brand: string
+  materialId: number
   material: string
+  hasSales: boolean
   variants: Array<{
-    variantId: number; articleCode: string; colour: string; colourHex: string | null
-    size: string; avgCost: number; sellingPrice: number; reorderLevel: number; qtyOnHand: number
+    variantId: number; articleCode: string; colourId: number; colour: string; colourHex: string | null
+    sizeId: number; size: string; avgCost: number; sellingPrice: number; reorderLevel: number; qtyOnHand: number
   }>
+  history: Array<{ id: number; variantId: number | null; fieldName: string; oldValue: string | null; newValue: string | null; reason: string | null; changedBy: string; changedAt: string }>
 }
 
 export type Page<T> = {

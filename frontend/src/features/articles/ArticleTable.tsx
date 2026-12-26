@@ -30,7 +30,7 @@ export function ArticleTable({ items, onSelect, onEdit }: {
                   {a.articleCode}
                 </button>
               </td>
-              <td>{a.brand} {a.material} {a.articleType}</td>
+              <td>{a.displayName}</td>
               <td>
                 <span className="swatch sm" style={{ background: a.colourHex ?? 'transparent' }} />
                 {a.colour}

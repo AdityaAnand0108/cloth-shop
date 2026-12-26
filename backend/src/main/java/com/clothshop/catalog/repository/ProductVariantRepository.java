@@ -15,6 +15,7 @@ import java.util.Optional;
 public interface ProductVariantRepository extends JpaRepository<ProductVariant, Long> {
 
     Optional<ProductVariant> findByArticleCode(String articleCode);
+    Optional<ProductVariant> findByProductIdAndColourIdAndSizeId(Long productId, Long colourId, Long sizeId);
 
     /** The detail screen, with every lookup it displays pulled in one round trip. */
     @Query("""

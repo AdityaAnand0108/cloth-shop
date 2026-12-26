@@ -92,6 +92,7 @@ function Shell({ userName }: { userName: string }) {
             variantId={view.variantId}
             onBack={toArticles}
             onOpenArticle={openArticle}
+              onEdit={editArticle}
             onReceiveStock={variantId => setView({ name: 'receive-stock', variantId })}
           />
         )

@@ -30,11 +30,12 @@ const DISCOUNTS = [0, 5, 10, 15, 20, 25]
 
 type Note = { tone: 'ok' | 'warn' | 'info'; text: string }
 
-export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveStock }: {
+export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveStock, onEdit }: {
   variantId: number
   onBack: () => void
   onOpenArticle: (variantId: number) => void
   onReceiveStock: (variantId: number) => void
+  onEdit: (variantId: number) => void
 }) {
   const [detail, setDetail] = useState<ArticleDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -113,6 +114,7 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveS
         </span>
         <AddToCartButton variantId={d.variantId} qtyOnHand={Number(d.qtyOnHand)} size="full" />
         <button type="button" onClick={() => onReceiveStock(d.variantId)}>Receive stock</button>
+        <button type="button" onClick={() => onEdit(d.variantId)}>Edit article</button>
       </div>
 
       {notes.length > 0 && (

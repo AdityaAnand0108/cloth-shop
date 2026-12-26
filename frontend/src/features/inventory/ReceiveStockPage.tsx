@@ -16,7 +16,7 @@ const staffStorage = 'bflex.staff.v1'
 const supplierStorage = 'bflex.wholesaler.v1'
 const idempotency = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
 const fromDetail = (d: ArticleDetail): ArticleListItem => ({
-  variantId: d.variantId, articleCode: d.articleCode, articleType: d.articleType,
+  variantId: d.variantId, articleCode: d.articleCode, displayName: d.displayName, articleType: d.articleType,
   brand: d.brand, material: d.material, colour: d.colour, colourHex: d.colourHex,
   size: d.size, avgCost: d.avgCost, lastBuyingPrice: d.lastBuyingPrice,
   sellingPrice: d.sellingPrice, qtyOnHand: d.qtyOnHand,
