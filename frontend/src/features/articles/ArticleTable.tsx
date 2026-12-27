@@ -48,7 +48,7 @@ export function ArticleGroupedGrid({ query, items, selected, toggle, onSelect, o
     const low = Math.min(...prices), high = Math.max(...prices)
     return <article className="catalogue-tile" key={key}>
       <ArticlePhoto url={first.photoUrl} name={`${first.displayName} in ${first.colour}`} onClick={() => onSelect(first)} />
-      <div className="catalogue-tile-content"><strong><Highlight text={first.displayName} query={query} /></strong><small>{first.colour} · {group.length} sizes on this page</small><strong>{rupees(low)}{low !== high ? ` – ${rupees(high)}` : ''}</strong>
+      <div className="catalogue-tile-content"><strong><Highlight text={first.displayName} query={query} /></strong><small>{first.colour} · {group.length} {group.length === 1 ? 'size' : 'sizes'} on this page</small><strong>{rupees(low)}{low !== high ? ` – ${rupees(high)}` : ''}</strong>
         <div className="catalogue-group-variants">{group.map(item => <div key={item.variantId}><input type="checkbox" checked={selected.has(item.variantId)} onChange={() => toggle(item.variantId)} aria-label={`Select ${item.articleCode}`} /><button type="button" className="code-link" onClick={() => onSelect(item)}>{item.size}<small>{item.articleCode}</small></button><StockBadge item={item} />{item.status !== 'ARCHIVED' && <AddToCartButton variantId={item.variantId} qtyOnHand={Number(item.qtyOnHand)} iconOnly />}</div>)}</div>
         <button type="button" className="ghost" onClick={() => onEdit(first.variantId)}>Edit article group</button>
       </div>

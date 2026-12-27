@@ -1376,7 +1376,12 @@ button.dashboard-kpi:hover { border-color: #9fc4f4; background: #f1f7ff; }
 .toast > button { flex: none; }
 .article-form-fields { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 18px; }
 .article-form-fields .section-title { margin: 0; padding-top: 10px; }
-.article-add-page .grid.prices { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.article-add-page .grid.prices { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: none; }
+.article-add-page .colour-menu > input { grid-column: 1 / -1; }
+.article-add-page .quantity-stepper { max-width: 220px; margin-inline: auto; }
+.article-add-page .article-photo-picker { margin: 0; }
+.article-add-page .article-photo-grid .field { flex: 0 1 260px; }
+.catalogue-group-grid .catalogue-tile-content > button:last-child { margin-top: auto; }
 .article-add-page .colour-picker-trigger { min-height: 44px; }
 .article-add-page .batch-sizes { padding: 14px; }
 .variant-filter-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }

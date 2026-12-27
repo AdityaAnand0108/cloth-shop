@@ -260,6 +260,9 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
     setSavedDetails('')
     setSel(EMPTY)
     setColourIds([])
+    setColourMenuOpen(false)
+    setColourQuery('')
+    setFillQuantity('')
     setPhotos({})
     setBuyingPrice('')
     setSellingPrice('')
@@ -312,7 +315,7 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
         <h2 className="section-title">Product details</h2>
         <div className="grid">
           <label className="field">
-            <span>Type of article</span>
+            <span>Type of article <em className="hint">required</em></span>
             <select
               ref={firstFieldRef}
               value={sel.articleTypeId}
@@ -327,7 +330,7 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
           </label>
 
           <label className="field">
-            <span>Material type</span>
+            <span>Material type <em className="hint">required</em></span>
             <select
               value={sel.materialId}
               onChange={e => setSel(s => ({ ...s, materialId: e.target.value }))}
@@ -394,24 +397,6 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
 
         </div>
 
-        {colourIds.length > 0 && <section className="article-photo-picker">
-          <h2 className="section-title">Article photos</h2>
-          <p className="muted small">Optional. One photo per colour is shared by all its sizes. JPEG or PNG, up to 8 MB.</p>
-          <div className="article-photo-grid">{colourIds.map(colourId => {
-            const colour = lookups?.colours.find(item => String(item.id) === colourId)
-            return <label className="field" key={colourId}>
-              <span>{colour?.name ?? 'Colour'} photo</span>
-              {photoPreviews[colourId] && <img className="article-photo-preview" src={photoPreviews[colourId]} alt={`${colour?.name ?? 'Article'} preview`} />}
-              {photos[colourId] && <button type="button" className="ghost small-btn" onClick={() => setPhotos(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== colourId)))}>Remove selected photo</button>}
-              <input key={photos[colourId] ? 'chosen' : 'empty'} type="file" accept="image/jpeg,image/png" onChange={event => {
-                const file = event.target.files?.[0]
-                if (file && (!['image/jpeg','image/png'].includes(file.type) || file.size > 8 * 1024 * 1024)) { notify('err', 'Choose a JPEG or PNG under 8 MB.'); event.target.value = ''; return }
-                setPhotos(current => { const next = { ...current }; if (file) next[colourId] = file; else delete next[colourId]; return next })
-              }} />
-            </label>
-          })}</div>
-        </section>}
-
         <section className="batch-sizes" aria-labelledby="batch-sizes-title">
           <div className="batch-sizes-heading">
             <div>
@@ -467,6 +452,24 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
             </div>
           )}
         </section>
+
+        {colourIds.length > 0 && <section className="article-photo-picker">
+          <h2 className="section-title">Article photos</h2>
+          <p className="muted small">Optional. One photo per colour is shared by all its sizes. JPEG or PNG, up to 8 MB.</p>
+          <div className="article-photo-grid">{colourIds.map(colourId => {
+            const colour = lookups?.colours.find(item => String(item.id) === colourId)
+            return <label className="field" key={colourId}>
+              <span>{colour?.name ?? 'Colour'} photo</span>
+              {photoPreviews[colourId] && <img className="article-photo-preview" src={photoPreviews[colourId]} alt={`${colour?.name ?? 'Article'} preview`} />}
+              {photos[colourId] && <button type="button" className="ghost small-btn" onClick={() => setPhotos(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== colourId)))}>Remove selected photo</button>}
+              <input key={photos[colourId] ? 'chosen' : 'empty'} type="file" accept="image/jpeg,image/png" onChange={event => {
+                const file = event.target.files?.[0]
+                if (file && (!['image/jpeg','image/png'].includes(file.type) || file.size > 8 * 1024 * 1024)) { notify('err', 'Choose a JPEG or PNG under 8 MB.'); event.target.value = ''; return }
+                setPhotos(current => { const next = { ...current }; if (file) next[colourId] = file; else delete next[colourId]; return next })
+              }} />
+            </label>
+          })}</div>
+        </section>}
 
         <h2 className="section-title">Purchase details</h2>
         <div className="grid">
@@ -534,7 +537,7 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
 
           <label className="field">
             <span>Reorder alert at <em className="hint">optional</em></span>
-            <input type="number" min="0" step="1" inputMode="numeric" value={reorderLevel} onChange={e => setReorderLevel(e.target.value)} placeholder="Leave blank to set later" />
+            <input type="number" min="0" step="1" inputMode="numeric" value={reorderLevel} onChange={e => setReorderLevel(e.target.value)} placeholder="Optional threshold" />
           </label>
 
           <label className="field">
