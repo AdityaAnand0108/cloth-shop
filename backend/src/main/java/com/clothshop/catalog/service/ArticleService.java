@@ -428,8 +428,8 @@ public class ArticleService {
     // ------------------------------------------------------------------
 
     @Transactional(readOnly = true)
-    public Page<ArticleListItem> list(ArticleFilter filter, Pageable pageable, String sort) {
-        return new ArticleSearchRepository(jdbc).list(filter, pageable, sort, photos::searchUrl);
+    public Page<ArticleListItem> list(ArticleFilter filter, Pageable pageable, String sort, boolean includePhotos) {
+        return new ArticleSearchRepository(jdbc).list(filter, pageable, sort, includePhotos ? photos::searchUrl : key -> null);
     }
 
     @Transactional(readOnly = true)

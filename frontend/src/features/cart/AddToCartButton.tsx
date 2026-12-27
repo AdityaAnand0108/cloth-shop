@@ -62,7 +62,7 @@ export function AddToCartButton({ variantId, qtyOnHand, size = 'small', iconOnly
           : 'Add to cart'}
     >
       {iconOnly
-        ? <CartIcon unavailable={soldOut} />
+        ? <><CartIcon unavailable={soldOut} />{inCart > 0 && <span className="cart-count-badge">{inCart}</span>}</>
         : label}
     </button>
   )

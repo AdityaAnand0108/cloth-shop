@@ -167,12 +167,13 @@ public class ArticleController {
                                       @RequestParam(defaultValue = "ALL") String stock,
                                       @RequestParam(defaultValue = "ALL") String photo,
                                       @RequestParam(defaultValue = "RELEVANCE") String sort,
+                                      @RequestParam(defaultValue = "true") boolean includePhotos,
                                       @RequestParam(defaultValue = "0") int page,
                                       @RequestParam(defaultValue = "25") int size) {
 
         ArticleFilter filter = new ArticleFilter(q, articleTypeId, brandId, materialId, colourId, sizeId, view, stock, photo);
         if (page < 0 || size < 1) throw com.clothshop.common.ApiException.badRequest("PAGINATION", "Invalid page or size.");
-        return articles.list(filter, PageRequest.of(page, Math.min(size, 200)), sort);
+        return articles.list(filter, PageRequest.of(page, Math.min(size, 200)), sort, includePhotos);
     }
 
     @GetMapping("/summary")

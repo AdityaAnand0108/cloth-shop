@@ -43,7 +43,7 @@ export function ArticleQuickView({ item, onClose, onSelect, onEdit, onReceiveSto
   const current = detail ?? item
   return <dialog ref={dialog} className="catalogue-drawer" onCancel={onClose} aria-label="Article preview">
     <header className="catalogue-drawer-head"><h2>{item.articleCode}</h2><button className="ghost" onClick={onClose}>Close</button></header>
-    <ArticlePhoto url={detail?.photoUrl ?? item.photoUrl} name={item.displayName} large />
+    <ArticlePhoto url={detail ? detail.photoUrl : item.photoUrl} name={item.displayName} large />
     <h3>{item.displayName}</h3><p>{item.brand} · {item.colour} · {item.size} · {item.material}</p>
     <div className="catalogue-preview-data"><div><small>Stock</small><strong>{current.qtyOnHand}</strong></div><div><small>Cost</small><strong>{amount(current.avgCost)}</strong></div><div><small>Selling</small><strong>{amount(current.sellingPrice)}</strong></div></div>
     {error && <div className="banner err" role="alert">{error}</div>}
@@ -56,6 +56,7 @@ export function ArticleQuickView({ item, onClose, onSelect, onEdit, onReceiveSto
       </>}
     </div>
     {archiveOpen && <form onSubmit={e => { e.preventDefault(); void run(() => api.archiveArticle(item.variantId, reason.trim())) }}><label className="field">Archive reason<input value={reason} onChange={e => setReason(e.target.value)} required maxLength={255} /></label><button disabled={busy || !reason.trim()} type="submit">Confirm archive</button> <button type="button" className="ghost" onClick={() => setArchiveOpen(false)}>Cancel</button></form>}
+    {detail && detail.siblings.length > 0 && <section className="catalogue-siblings"><h3>Other colours and sizes</h3>{detail.siblings.map(sibling => <button type="button" className="ghost" key={sibling.variantId} onClick={() => onSelect(sibling.variantId)}><span>{sibling.colour} · {sibling.size}</span><strong>{sibling.qtyOnHand} left</strong></button>)}</section>}
     {detail && <p className="muted small">{detail.status === 'ARCHIVED' ? 'Archived' : detail.awaitingRestock ? 'Awaiting restock' : 'Current article'} · Last sold {detail.lastSaleAt ? new Date(detail.lastSaleAt).toLocaleDateString('en-IN') : '—'}</p>}
   </dialog>
 }

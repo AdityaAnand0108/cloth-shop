@@ -1365,3 +1365,7 @@ button.dashboard-kpi:hover { border-color: #9fc4f4; background: #f1f7ff; }
 @media(max-width:700px) { .catalogue-filters .field { flex:1 1 40%; max-width:none; } .catalogue-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .catalogue-result-tools { width:100%; } .catalogue-tile-content { padding:8px; } .catalogue-tile .row-actions { gap:3px; } .catalogue-controls,.catalogue-results { padding:10px; } }
 .catalogue-recent { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .catalogue-recent button { overflow-wrap:anywhere; max-width:200px; }
+.catalogue-siblings { display:grid; gap:6px; margin-top:16px; }
+.catalogue-siblings button { display:flex; justify-content:space-between; gap:12px; text-align:left; }
+.catalogue-page mark { background:#fef3c7; color:inherit; border-radius:2px; }
+.cart-count-badge { font-size:10px; font-weight:700; }

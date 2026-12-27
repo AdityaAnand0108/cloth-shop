@@ -95,23 +95,24 @@ public class ArticlePhotoService {
         byte[] thumbnail = normalize(file, 160);
         String key = "articles/" + variant.getProduct().getId() + "/" + variant.getColour().getId()
                 + "/" + "v2-" + UUID.randomUUID() + ".jpg";
+        String previous = keyFor(variant);
+        String url = signedUrl(key);
         try {
             s3.putObject(PutObjectRequest.builder().bucket(bucket).key(key).contentType("image/jpeg")
                     .cacheControl("private, max-age=3600").build(), RequestBody.fromBytes(jpeg));
             s3.putObject(PutObjectRequest.builder().bucket(bucket).key(thumbnailKey(key)).contentType("image/jpeg")
                     .cacheControl("private, max-age=3600").build(), RequestBody.fromBytes(thumbnail));
-            String previous = keyFor(variant);
             String actor = ((Jwt) SecurityContextHolder.getContext().getAuthentication().getPrincipal()).getSubject();
             jdbc.update("insert into article_photo(product_id,colour_id,object_key,content_type,size_bytes,uploaded_by) "
                     + "values(?,?,?,?,?,?) on conflict(product_id,colour_id) do update set object_key=excluded.object_key, "
                     + "content_type=excluded.content_type,size_bytes=excluded.size_bytes,uploaded_by=excluded.uploaded_by,uploaded_at=now()",
                     variant.getProduct().getId(), variant.getColour().getId(), key, "image/jpeg", jpeg.length + thumbnail.length, actor);
-            if (previous != null) enqueueCleanup(previous);
-            return new PhotoResponse(signedUrl(key));
         } catch (RuntimeException failure) {
             enqueueCleanup(key);
             throw failure;
         }
+        if (previous != null) enqueueCleanup(previous);
+        return new PhotoResponse(url);
     }
 
     public void remove(Long variantId) {
@@ -161,7 +162,7 @@ public class ArticlePhotoService {
     @Scheduled(initialDelay = 120000, fixedDelay = 3600000)
     public void cleanOldObjects() {
         if (s3 == null) return;
-        List<String> keys = jdbc.query("select object_key from article_photo_cleanup where created_at < now() - interval '1 day' limit 100",
+        List<String> keys = jdbc.query("select object_key from article_photo_cleanup where created_at < now() - interval '1 day' and not exists (select 1 from article_photo ap where ap.object_key=article_photo_cleanup.object_key) limit 100",
                 (rs, n) -> rs.getString(1));
         for (String key : keys) {
             try {

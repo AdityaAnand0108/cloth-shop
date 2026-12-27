@@ -51,7 +51,8 @@ public class ArticleSearchRepository {
                 String term = tokens[i].toUpperCase(Locale.ROOT);
                 params.addValue(parameter, "%" + escape(term) + "%");
                 params.addValue(parameter + "Prefix", escape(term) + "%");
-                sql.append(" and (v.article_code like :").append(parameter).append("Prefix escape '!' or upper(concat_ws(' ',p.display_name,t.name,b.name,m.name,c.name,z.name)) like :").append(parameter).append(" escape '!')");
+                params.addValue(parameter + "Exact", term);
+                sql.append(" and (v.article_code like :").append(parameter).append("Prefix escape '!' or upper(z.code)=:").append(parameter).append("Exact or upper(concat_ws(' ',p.display_name,t.name,b.name,m.name,c.name,z.name)) like :").append(parameter).append(" escape '!')");
             }
         }
         switch (f.stock()) {

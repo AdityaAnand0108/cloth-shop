@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { authClient } from './auth'
 import { LoginPage } from './features/auth/LoginPage'
 import { api } from './api/client'
@@ -67,6 +67,8 @@ function Shell({ userName }: { userName: string }) {
   const [articlePage, setArticlePage] = useState(0)
   const [articleSize, setArticleSize] = useState(25)
   const [articleSort, setArticleSort] = useState('RELEVANCE')
+  const [articleGrid, setArticleGrid] = useState(() => window.matchMedia('(max-width: 700px)').matches)
+  const articleScroll = useRef(0)
 
   const toDashboard = () => setView({ name: 'dashboard' })
   const toArticles = () => setView({ name: 'articles' })
@@ -93,6 +95,9 @@ function Shell({ userName }: { userName: string }) {
             setSize={setArticleSize}
             sort={articleSort}
             setSort={setArticleSort}
+            grid={articleGrid}
+            setGrid={setArticleGrid}
+            savedScroll={articleScroll}
             onAdd={() => setView({ name: 'add-article' })}
             onReceiveStock={variantId => setView({ name: 'receive-stock', variantId })}
           />
