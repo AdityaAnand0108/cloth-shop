@@ -260,7 +260,8 @@ public final class ArticleDtos {
     ) {
     }
 
-    public record ArticleSummaryRow(Long variantId, String size, Long colourId, String colour, String colourHex) {}
+    public record ArticleSummaryRow(String size, Long colourId, String colour, String colourHex,
+                                    Long matching, Long inStock, BigDecimal units) {}
 
     public record ArticleColourSummary(Long id, String name, String hex) {}
 

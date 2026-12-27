@@ -193,11 +193,13 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
         })),
       }, idempotencyKey.current)
 
-      const photoResults = await Promise.allSettled(Object.entries(photos).map(async ([colourId, file]) => {
+      let failedPhotos = 0
+      for (const [colourId, file] of Object.entries(photos)) {
         const index = selectedLines.findIndex(line => String(line.colourId) === colourId)
-        if (index >= 0) await api.uploadArticlePhoto(res.items[index].variantId, file)
-      }))
-      const failedPhotos = photoResults.filter(result => result.status === 'rejected').length
+        if (index < 0) continue
+        try { await api.uploadArticlePhoto(res.items[index].variantId, file) }
+        catch { failedPhotos++ }
+      }
 
       const message = `Added ${res.items.length} size${res.items.length === 1 ? '' : 's'} to inventory successfully.`
       setSuccessToast(message)

@@ -110,9 +110,12 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
 
     @Query("""
             select new com.clothshop.catalog.dto.ArticleDtos$ArticleSummaryRow(
-              v.id, v.size.name, v.colour.id, v.colour.name, v.colour.hex)
+              v.size.name, v.colour.id, v.colour.name, v.colour.hex,
+              count(v.id), sum(case when coalesce(st.qty, 0) > 0 then 1L else 0L end),
+              coalesce(sum(st.qty), 0))
             from ProductVariant v
               join v.product p
+              left join (select s.variantId as variantId, sum(s.qtyOnHand) as qty from InventoryStock s group by s.variantId) st on st.variantId = v.id
             where (upper(v.articleCode) like upper(concat(:q, '%'))
                 or upper(p.displayName) like upper(concat('%', :q, '%')))
               and (:articleTypeId is null or p.articleType.id = :articleTypeId)
@@ -121,8 +124,9 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
               and (:colourId is null or v.colour.id = :colourId)
               and (:sizeId is null or v.size.id = :sizeId)
               and ((:view = 'ARCHIVED' and v.status = 'ARCHIVED') or (:view <> 'ARCHIVED' and v.status = 'ACTIVE'))
-              and (:stock = 'ALL' or (:stock = 'IN_STOCK' and (select coalesce(sum(s.qtyOnHand), 0) from InventoryStock s where s.variantId = v.id) > 0)
-                  or (:stock = 'OUT_OF_STOCK' and (select coalesce(sum(s.qtyOnHand), 0) from InventoryStock s where s.variantId = v.id) <= 0))
+              and (:stock = 'ALL' or (:stock = 'IN_STOCK' and coalesce(st.qty, 0) > 0)
+                  or (:stock = 'OUT_OF_STOCK' and coalesce(st.qty, 0) <= 0))
+            group by v.size.name, v.size.sortOrder, v.colour.id, v.colour.name, v.colour.hex, v.colour.sortOrder
             order by v.size.sortOrder, v.colour.sortOrder
             """)
     List<ArticleSummaryRow> summarizeSearch(@Param("q") String q,

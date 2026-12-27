@@ -1,4 +1,5 @@
 import { getAccessToken } from '../auth'
+import { preparePhoto } from './preparePhoto'
 import type {
   AddArticleBatchRequest, AddArticleBatchResponse, AddArticleRequest, AddArticleResponse, ApiError, ArticleDetail, ArticleFilters,
   ArticleListItem, ArticleSearchSummary, Bill, CartArticle, CheckoutRequest, DaySummary, DashboardReport, LookupItem,
@@ -113,10 +114,18 @@ export const api = {
       method: 'POST', body: JSON.stringify({ quantity, owner, note }),
     }),
 
-  uploadArticlePhoto: (variantId: number, file: File) => {
+  uploadArticlePhoto: async (variantId: number, file: File) => {
+    const compressed = await preparePhoto(file)
     const form = new FormData()
-    form.append('file', file)
-    return request<{ url: string }>(`/articles/${variantId}/photo`, { method: 'POST', body: form })
+    form.append('file', compressed)
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await request<{ url: string }>(`/articles/${variantId}/photo`, { method: 'POST', body: form })
+      } catch (error) {
+        if (attempt >= 2 || (error instanceof HttpError && ![429, 502, 503, 504].includes(error.status))) throw error
+        await new Promise(resolve => setTimeout(resolve, 1500 * (attempt + 1)))
+      }
+    }
   },
   deleteArticlePhoto: (variantId: number) =>
     request<void>(`/articles/${variantId}/photo`, { method: 'DELETE' }),

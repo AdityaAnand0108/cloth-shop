@@ -5,6 +5,7 @@ spring:
     multipart:
       max-file-size: 8MB
       max-request-size: 8MB
+      file-size-threshold: 0
   application:
     name: cloth-shop
 
@@ -14,7 +15,7 @@ spring:
     username: ${DB_USER}
     password: ${DB_PASSWORD}
     hikari:
-      maximum-pool-size: 5          # Keep a small pool for this single-store app.
+      maximum-pool-size: 3          # Keep a small pool for this single-store app.
       minimum-idle: 1
       connection-timeout: 20000
       idle-timeout: 300000
@@ -40,6 +41,10 @@ spring:
 
 server:
   port: ${PORT:8080}
+  tomcat:
+    threads:
+      max: 12
+      min-spare: 2
   error:
     include-message: always
 
@@ -61,4 +66,4 @@ app:
 
 logging:
   level:
-    com.clothshop: DEBUG
+    com.clothshop: INFO

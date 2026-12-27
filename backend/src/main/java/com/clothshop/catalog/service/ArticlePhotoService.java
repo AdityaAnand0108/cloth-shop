@@ -34,7 +34,6 @@ import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.time.Duration;
@@ -42,6 +41,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
 
 @Service
 public class ArticlePhotoService {
@@ -53,6 +53,7 @@ public class ArticlePhotoService {
     private final S3Client s3;
     private final S3Presigner presigner;
     private final String bucket;
+    private final Semaphore uploadPermit = new Semaphore(1, true);
 
     public ArticlePhotoService(ProductVariantRepository variants, JdbcTemplate jdbc,
             @Value("${app.photos.bucket}") String bucket,
@@ -77,6 +78,17 @@ public class ArticlePhotoService {
     }
 
     public PhotoResponse upload(Long variantId, MultipartFile file) {
+        if (!uploadPermit.tryAcquire()) {
+            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "PHOTO_BUSY", "Another photo is uploading. Please retry shortly.");
+        }
+        try {
+            return uploadOne(variantId, file);
+        } finally {
+            uploadPermit.release();
+        }
+    }
+
+    private PhotoResponse uploadOne(Long variantId, MultipartFile file) {
         requireStorage();
         ProductVariant variant = variants.findDetailById(variantId).orElseThrow(() -> ApiException.notFound("Article"));
         if (file.isEmpty() || file.getSize() > 8_000_000) {
@@ -188,10 +200,9 @@ public class ArticlePhotoService {
         }
     }
 
-    private byte[] normalize(MultipartFile file) {
+    byte[] normalize(MultipartFile file) {
         try {
-            byte[] source = file.getBytes();
-            try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(source))) {
+            try (var source = file.getInputStream(); ImageInputStream input = ImageIO.createImageInputStream(source)) {
                 if (input == null) throw ApiException.badRequest("PHOTO_FORMAT", "Choose a JPEG or PNG image.");
                 var readers = ImageIO.getImageReaders(input);
                 if (!readers.hasNext()) throw ApiException.badRequest("PHOTO_FORMAT", "Choose a JPEG or PNG image.");
@@ -204,8 +215,11 @@ public class ArticlePhotoService {
                     int width = reader.getWidth(0), height = reader.getHeight(0);
                     if (width < 1 || height < 1 || (long) width * height > 24_000_000)
                         throw ApiException.badRequest("PHOTO_DIMENSIONS", "Image dimensions are too large.");
-                    BufferedImage original = reader.read(0);
                     double scale = Math.min(1.0, 1400.0 / Math.max(width, height));
+                    int sample = Math.max(1, (int) Math.ceil(Math.max(width, height) / 1400.0));
+                    var readParam = reader.getDefaultReadParam();
+                    readParam.setSourceSubsampling(sample, sample, 0, 0);
+                    BufferedImage original = reader.read(0, readParam);
                     BufferedImage resized = new BufferedImage((int) Math.max(1, Math.round(width * scale)),
                             (int) Math.max(1, Math.round(height * scale)), BufferedImage.TYPE_INT_RGB);
                     Graphics2D graphics = resized.createGraphics();
@@ -214,6 +228,7 @@ public class ArticlePhotoService {
                     graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
                     graphics.drawImage(original, 0, 0, resized.getWidth(), resized.getHeight(), null);
                     graphics.dispose();
+                    original.flush();
                     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
                     ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();
                     try (ImageOutputStream output = ImageIO.createImageOutputStream(bytes)) {
@@ -222,7 +237,7 @@ public class ArticlePhotoService {
                         params.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
                         params.setCompressionQuality(0.78f);
                         writer.write(null, new javax.imageio.IIOImage(resized, null, null), params);
-                    } finally { writer.dispose(); }
+                    } finally { writer.dispose(); resized.flush(); }
                     return bytes.toByteArray();
                 } finally { reader.dispose(); }
             }
