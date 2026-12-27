@@ -84,6 +84,21 @@ class ArticleEditTest {
         verifyNoInteractions(jdbc);
     }
 
+    @Test void batchPreviewUsesExistingCorrectedCodeAndOneStockLookup() {
+        Fixture f = fixture();
+        f.product.setArticleType(articleTypes.findById(2L).orElseThrow());
+        when(codeGenerator.generate(any(), any(), any(), any(), any())).thenReturn("NEWCODE");
+        when(variants.findPreviewCandidates(any(), eq(2L), eq(3L), eq(4L), any(), any())).thenReturn(List.of(f.variant));
+        var location = new com.clothshop.inventory.domain.Location(); location.setId(1L);
+        when(inventory.defaultLocation()).thenReturn(location);
+        when(inventory.onHandByVariantAtLocation(List.of(50L), 1L)).thenReturn(java.util.Map.of(50L, BigDecimal.TEN));
+        var result = service.previewBatch(List.of(new PreviewRequest(2L, 3L, 4L, 5L, 6L)));
+        assertThat(result).hasSize(1);
+        assertThat(result.getFirst().articleCode()).isEqualTo("OLDTAG");
+        assertThat(result.getFirst().existing().qtyOnHand()).isEqualByComparingTo(BigDecimal.TEN);
+        verify(inventory).onHandByVariantAtLocation(List.of(50L), 1L);
+    }
+
     private Fixture fixture() {
         SizeGroup sizeGroup = new SizeGroup(); sizeGroup.setId(1L);
         ArticleType oldType = new ArticleType(); oldType.setId(1L); oldType.setName("Shirt"); oldType.setSizeGroup(sizeGroup);

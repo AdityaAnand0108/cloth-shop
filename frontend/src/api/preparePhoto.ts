@@ -1,6 +1,7 @@
 /** Resize once before transmission; the server independently checks the image. */
 export async function preparePhoto(file: File): Promise<File> {
   if (!['image/jpeg', 'image/png'].includes(file.type)) throw new Error('Choose a JPEG or PNG image.')
+  if (file.size > 8 * 1024 * 1024) throw new Error('Choose an image under 8 MB.')
   const image = await createImageBitmap(file)
   const canvas = document.createElement('canvas')
   try {

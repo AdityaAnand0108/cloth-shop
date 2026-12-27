@@ -1,3 +1,4 @@
+import { useToast } from '../../ToastContext'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import type { ArticleDetail } from '../../api/types'
@@ -37,13 +38,13 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveS
   onReceiveStock: (variantId: number) => void
   onEdit: (variantId: number) => void
 }) {
+  const notify = useToast()
   const [detail, setDetail] = useState<ArticleDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reorderLevelInput, setReorderLevelInput] = useState('')
   const [savingReorderLevel, setSavingReorderLevel] = useState(false)
   const [reorderMessage, setReorderMessage] = useState<string | null>(null)
   const [actionBusy, setActionBusy] = useState(false)
-  const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [archiveReason, setArchiveReason] = useState('')
 
@@ -92,53 +93,53 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveS
 
   async function changePhoto(file: File | undefined) {
     if (!file) return
-    setActionBusy(true); setActionMessage(null)
+    setActionBusy(true)
     try {
       await api.uploadArticlePhoto(variantId, file)
       await refreshArticle()
-      setActionMessage('Photo saved for this colour and all its sizes.')
-    } catch (e) { setActionMessage(e instanceof Error ? e.message : 'Could not upload photo.') }
+      notify('ok', 'Photo saved for this colour and all its sizes.')
+    } catch (e) { notify('err', e instanceof Error ? e.message : 'Could not upload photo.') }
     finally { setActionBusy(false) }
   }
 
   async function removePhoto() {
-    setActionBusy(true); setActionMessage(null)
+    setActionBusy(true)
     try {
       await api.deleteArticlePhoto(variantId)
       await refreshArticle()
-      setActionMessage('Photo removed.')
-    } catch (e) { setActionMessage(e instanceof Error ? e.message : 'Could not remove photo.') }
+      notify('ok', 'Photo removed.')
+    } catch (e) { notify('err', e instanceof Error ? e.message : 'Could not remove photo.') }
     finally { setActionBusy(false) }
   }
 
   async function setRestockPlan(awaiting: boolean) {
-    setActionBusy(true); setActionMessage(null)
+    setActionBusy(true)
     try {
       await api.setAwaitingRestock(variantId, awaiting)
       await refreshArticle()
-      setActionMessage(awaiting ? 'This article will stay listed while awaiting restock.' : 'The 15-day sold-out rule is active.')
-    } catch (e) { setActionMessage(e instanceof Error ? e.message : 'Could not update the restock plan.') }
+      notify('ok', awaiting ? 'This article will stay listed while awaiting restock.' : 'The 15-day sold-out rule is active.')
+    } catch (e) { notify('err', e instanceof Error ? e.message : 'Could not update the restock plan.') }
     finally { setActionBusy(false) }
   }
 
   async function archiveArticle() {
-    setActionBusy(true); setActionMessage(null)
+    setActionBusy(true)
     try {
       await api.archiveArticle(variantId, archiveReason.trim())
       await refreshArticle()
       setArchiveOpen(false); setArchiveReason('')
-      setActionMessage('Article archived. Its code, sales, and stock history are retained.')
-    } catch (e) { setActionMessage(e instanceof Error ? e.message : 'Could not archive article.') }
+      notify('ok', 'Article archived. Its code, sales, and stock history are retained.')
+    } catch (e) { notify('err', e instanceof Error ? e.message : 'Could not archive article.') }
     finally { setActionBusy(false) }
   }
 
   async function restoreArticle() {
-    setActionBusy(true); setActionMessage(null)
+    setActionBusy(true)
     try {
       await api.restoreArticle(variantId)
       await refreshArticle()
-      setActionMessage('Article restored and marked as awaiting restock.')
-    } catch (e) { setActionMessage(e instanceof Error ? e.message : 'Could not restore article.') }
+      notify('ok', 'Article restored and marked as awaiting restock.')
+    } catch (e) { notify('err', e instanceof Error ? e.message : 'Could not restore article.') }
     finally { setActionBusy(false) }
   }
 
@@ -175,8 +176,7 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveS
           <label className="field"><span>{d.photoUrl ? 'Replace photo' : 'Add photo'}</span>
             <input type="file" accept="image/jpeg,image/png" disabled={actionBusy} onChange={event => { void changePhoto(event.target.files?.[0]); event.target.value = '' }} />
           </label>
-          {d.photoUrl && <button type="button" className="ghost small-btn" disabled={actionBusy} onClick={() => void removePhoto()}>Remove photo</button>}
-          {actionMessage && <p role="status" className="muted small">{actionMessage}</p>}
+          {d.photoUrl && <button type="button" className="ghost small-btn" disabled={actionBusy} onClick={() => { if (window.confirm('Remove this colour photo from all sizes?')) void removePhoto() }}>Remove photo</button>}
         </div>
       </section>
 

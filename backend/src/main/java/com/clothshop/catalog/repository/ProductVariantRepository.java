@@ -17,6 +17,17 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
     Optional<ProductVariant> findByArticleCode(String articleCode);
     Optional<ProductVariant> findByProductIdAndColourIdAndSizeId(Long productId, Long colourId, Long sizeId);
 
+    @Query("""
+            select v from ProductVariant v join fetch v.product p
+              join fetch p.articleType join fetch p.brand join fetch p.material
+              join fetch v.colour join fetch v.size
+            where v.articleCode in :codes or (p.articleType.id = :typeId and p.brand.id = :brandId
+              and p.material.id = :materialId and v.colour.id in :colours and v.size.id in :sizes)
+            """)
+    List<ProductVariant> findPreviewCandidates(@Param("codes") Collection<String> codes,
+            @Param("typeId") Long typeId, @Param("brandId") Long brandId, @Param("materialId") Long materialId,
+            @Param("colours") Collection<Long> colours, @Param("sizes") Collection<Long> sizes);
+
     /** The detail screen, with every lookup it displays pulled in one round trip. */
     @Query("""
             select v from ProductVariant v

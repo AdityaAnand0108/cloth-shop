@@ -178,6 +178,17 @@ public class InventoryService {
                 .orElse(BigDecimal.ZERO);
     }
 
+    @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> onHandByVariantAtLocation(List<Long> variantIds, Long locationId) {
+        Map<Long, BigDecimal> result = new HashMap<>();
+        if (!variantIds.isEmpty()) {
+            for (InventoryStock stock : stockRepo.findByVariantIdInAndLocationId(variantIds, locationId)) {
+                result.put(stock.getVariantId(), stock.getQtyOnHand());
+            }
+        }
+        return result;
+    }
+
     /** Bulk lookup for list screens, so a table of 200 rows is one query and not 200. */
     @Transactional(readOnly = true)
     public Map<Long, BigDecimal> onHandByVariant(List<Long> variantIds) {

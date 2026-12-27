@@ -65,6 +65,8 @@ public final class ArticleDtos {
     ) {
     }
 
+    public record BatchPreviewRequest(@NotEmpty @Size(max = 100) List<@Valid PreviewRequest> variants) {}
+
     public record PreviewResponse(
             String articleCode,
             boolean exists,

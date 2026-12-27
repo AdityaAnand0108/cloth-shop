@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import * as XLSX from 'xlsx'
 import { api } from '../../api/client'
 import type { BillSummary, DashboardReport, StockAlertKind } from '../../api/types'
 import { useCart } from '../cart/CartContext'
@@ -69,14 +68,16 @@ export function DashboardPage({ userName, userImage, onSignOut, onAdd, onViewArt
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [exporting, setExporting] = useState(false)
+  const [revision, setRevision] = useState(0)
   const [stockView, setStockView] = useState<'out' | 'low'>('out')
   const [showAllSlow, setShowAllSlow] = useState(false)
   const [loadedAt, setLoadedAt] = useState<Date | null>(null)
 
   useEffect(() => {
+    const controller = new AbortController()
     let cancelled = false
     setLoading(true)
-    api.dashboardReport(from, to)
+    api.dashboardReport(from, to, controller.signal)
       .then(analytics => {
         if (cancelled) return
         setReport(analytics); setLoadedAt(new Date()); setError(null)
@@ -90,8 +91,8 @@ export function DashboardPage({ userName, userImage, onSignOut, onAdd, onViewArt
         }
       })
       .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [from, to])
+    return () => { cancelled = true; controller.abort() }
+  }, [from, to, revision])
 
   const range = (days: number) => { setFrom(daysBefore(today, days - 1)); setTo(today) }
   const maxPayment = Math.max(1, ...(report?.paymentBreakdown.map(x => x.total) ?? [1]))
@@ -104,11 +105,12 @@ export function DashboardPage({ userName, userImage, onSignOut, onAdd, onViewArt
     if (!report) return
     setExporting(true); setError(null)
     try {
+      const XLSX = await import('xlsx')
       const inventory = []
       let page = 0
       let total = 0
       do {
-        const result = await api.listArticles({}, undefined, page++, 200)
+        const result = await api.listArticles({}, undefined, page++, 100, 'RELEVANCE', false)
         inventory.push(...result.content.map(item => ({
           'Article code': item.articleCode, Type: item.articleType, Brand: item.brand,
           Material: item.material, Colour: item.colour, Size: item.size,
@@ -181,7 +183,7 @@ export function DashboardPage({ userName, userImage, onSignOut, onAdd, onViewArt
         </div>
       </section>
 
-      {error && <div className="banner err">Could not load this report: {error}</div>}
+      {error && <div className="banner err">Could not load this report: {error} <button type="button" className="ghost" onClick={() => setRevision(n => n + 1)}>Retry</button></div>}
       {loading && report && <div className="banner dashboard-updating" role="status">Updating report for {displayDate(from)} – {displayDate(to)}… Displaying the last loaded figures until it finishes.</div>}
       {error && report && <div className="banner dashboard-updating" role="status">Figures below are from the last successful load: {displayDate(report.from)} – {displayDate(report.to)}.</div>}
       {loading && !report && <section className="card"><p className="muted">Loading shop overview…</p></section>}

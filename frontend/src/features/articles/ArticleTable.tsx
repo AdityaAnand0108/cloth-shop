@@ -1,10 +1,10 @@
 import type { ArticleListItem } from '../../api/types'
 import { AddToCartButton } from '../cart/AddToCartButton'
-import { amount } from '../../money'
+import { amount, rupees } from '../../money'
 import { ArticlePhoto, StockBadge } from './ArticleQuickView'
 
 function Highlight({ text, query }: { text: string, query: string }) {
-  const terms = query.trim().split(/\s+/).filter(Boolean).map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\type Props = { items:'))
+  const terms = query.trim().split(/\s+/).filter(Boolean).map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   if (!terms.length) return <>{text}</>
   const pattern = new RegExp(`(${terms.join('|')})`, 'ig')
   return <>{text.split(pattern).map((part, index) => index % 2 ? <mark key={index}>{part}</mark> : part)}</>
@@ -30,6 +30,28 @@ export function ArticlePhotoGrid({ query, items, selected, toggle, onSelect, onE
   return <div className="catalogue-grid">{items.map(a => <article className="catalogue-tile" key={a.variantId}>
     <ArticlePhoto url={a.photoUrl} name={`${a.displayName} in ${a.colour}`} onClick={() => onSelect(a)} />
     <div className="catalogue-tile-content"><div className="catalogue-tile-heading"><button className="code-link" onClick={() => onSelect(a)}><Highlight text={a.articleCode} query={query} /></button><input type="checkbox" aria-label={`Select ${a.articleCode}`} checked={selected.has(a.variantId)} onChange={() => toggle(a.variantId)} /></div>
-      <strong><Highlight text={a.displayName} query={query} /></strong><small>{a.colour} · {a.size}</small><StockBadge item={a} /><div className="catalogue-tile-heading"><strong>{amount(a.sellingPrice)}</strong><div className="row-actions">{a.status !== 'ARCHIVED' && <AddToCartButton variantId={a.variantId} qtyOnHand={Number(a.qtyOnHand)} iconOnly />}<button className="ghost small-btn" onClick={() => onEdit(a.variantId)}>Edit</button></div></div></div>
+      <strong><Highlight text={a.displayName} query={query} /></strong><small>{a.colour} · {a.size}</small><StockBadge item={a} /><div className="catalogue-tile-heading"><strong>{rupees(a.sellingPrice)}</strong><div className="row-actions">{a.status !== 'ARCHIVED' && <AddToCartButton variantId={a.variantId} qtyOnHand={Number(a.qtyOnHand)} iconOnly />}<button className="ghost small-btn" onClick={() => onEdit(a.variantId)}>Edit</button></div></div></div>
   </article>)}</div>
+}
+
+/** Consolidate visible variants without loading additional products or images. */
+export function ArticleGroupedGrid({ query, items, selected, toggle, onSelect, onEdit }: Omit<Props, 'toggleAll'>) {
+  const groups = new Map<string, ArticleListItem[]>()
+  for (const item of items) {
+    const key = JSON.stringify([item.articleType, item.brand, item.material, item.displayName, item.colour])
+    const group = groups.get(key) ?? []
+    group.push(item); groups.set(key, group)
+  }
+  return <div className="catalogue-group-grid">{Array.from(groups.entries()).map(([key, group]) => {
+    const first = group[0]
+    const prices = group.map(item => Number(item.sellingPrice))
+    const low = Math.min(...prices), high = Math.max(...prices)
+    return <article className="catalogue-tile" key={key}>
+      <ArticlePhoto url={first.photoUrl} name={`${first.displayName} in ${first.colour}`} onClick={() => onSelect(first)} />
+      <div className="catalogue-tile-content"><strong><Highlight text={first.displayName} query={query} /></strong><small>{first.colour} · {group.length} sizes on this page</small><strong>{rupees(low)}{low !== high ? ` – ${rupees(high)}` : ''}</strong>
+        <div className="catalogue-group-variants">{group.map(item => <div key={item.variantId}><input type="checkbox" checked={selected.has(item.variantId)} onChange={() => toggle(item.variantId)} aria-label={`Select ${item.articleCode}`} /><button type="button" className="code-link" onClick={() => onSelect(item)}>{item.size}<small>{item.articleCode}</small></button><StockBadge item={item} />{item.status !== 'ARCHIVED' && <AddToCartButton variantId={item.variantId} qtyOnHand={Number(item.qtyOnHand)} iconOnly />}</div>)}</div>
+        <button type="button" className="ghost" onClick={() => onEdit(first.variantId)}>Edit article group</button>
+      </div>
+    </article>
+  })}</div>
 }

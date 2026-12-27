@@ -56,6 +56,11 @@ public class ArticleController {
         return articles.preview(request);
     }
 
+    @PostMapping("/preview-batch")
+    public java.util.List<PreviewResponse> previewBatch(@Valid @RequestBody com.clothshop.catalog.dto.ArticleDtos.BatchPreviewRequest request) {
+        return articles.previewBatch(request.variants());
+    }
+
     /**
      * Create the article or add stock to it. A replayed Idempotency-Key returns the
      * original answer instead of adding the quantity a second time.
@@ -75,11 +80,8 @@ public class ArticleController {
     @PostMapping("/batch")
     public AddArticleBatchResponse addBatch(@Valid @RequestBody AddArticleBatchRequest request,
                                             @RequestHeader(value = "Idempotency-Key", required = false) String key) {
-        return idempotency.replay(key, AddArticleBatchResponse.class).orElseGet(() -> {
-            AddArticleBatchResponse response = articles.addBatch(request);
-            idempotency.remember(key, "POST /api/v1/articles/batch", response);
-            return response;
-        });
+        return idempotency.execute(key, "POST /api/v1/articles/batch", request, AddArticleBatchResponse.class,
+                () -> articles.addBatch(request));
     }
 
     @PostMapping("/receive")

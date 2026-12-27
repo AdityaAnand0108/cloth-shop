@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { ToastProvider } from './ToastContext'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { authClient } from './auth'
 import { LoginPage } from './features/auth/LoginPage'
-import { api } from './api/client'
+import { api, clearLookupCache } from './api/client'
 import type { ArticleFilters, Bill, StockAlertKind } from './api/types'
 import { AddArticlePage } from './features/articles/AddArticlePage'
 import { ArticleDetailPage } from './features/articles/ArticleDetailPage'
@@ -13,7 +14,7 @@ import { CartPage } from './features/cart/CartPage'
 import { CartProvider } from './features/cart/CartContext'
 import { DashboardPage } from './features/dashboard/DashboardPage'
 import { StockAlertsPage } from './features/dashboard/StockAlertsPage'
-import { ImportPage } from './features/import/ImportPage'
+const ImportPage = lazy(() => import('./features/import/ImportPage').then(module => ({ default: module.ImportPage })))
 import { ReceiveStockPage } from './features/inventory/ReceiveStockPage'
 import { OwnerUsePage } from './features/inventory/OwnerUsePage'
 import { CustomerPage } from './features/customers/CustomerPage'
@@ -42,6 +43,7 @@ export default function App() {
   const [access, setAccess] = useState<'loading' | 'allowed' | 'denied'>('loading')
   useEffect(() => {
     let live = true
+    clearLookupCache()
     setAccess('loading')
     if (session) api.lookups().then(() => { if (live) setAccess('allowed') })
       .catch(() => { if (live) setAccess('denied') })
@@ -56,7 +58,7 @@ export default function App() {
   if (!session) return <LoginPage />
   if (access === 'loading') return <p>Checking shop access.</p>
   if (access === 'denied') return <main className="page"><h1>Shop access unavailable</h1><p>Your account must be an active shop owner. Check your connection or sign in again.</p><button onClick={() => location.reload()}>Retry</button><button onClick={() => void authClient.signOut()}>Sign out</button></main>
-  return <CartProvider><Shell userName={session.user.name} /></CartProvider>
+  return <ToastProvider><CartProvider><Shell key={session.user.id} userName={session.user.name} /></CartProvider></ToastProvider>
 }
 
 function Shell({ userName }: { userName: string }) {
@@ -188,7 +190,7 @@ function Shell({ userName }: { userName: string }) {
         </nav>
       </aside>
       <main className="app-main">
-        {page()}
+        <Suspense fallback={<div className="page" role="status">Loading page…</div>}>{page()}</Suspense>
         {showCartBar && <CartBar onOpenCart={toCart} />}
       </main>
     </div>

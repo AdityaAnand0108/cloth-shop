@@ -1,3 +1,6 @@
+import { useToast } from '../../ToastContext'
+import { useUnsavedChanges } from '../../useUnsavedChanges'
+import { rupees } from '../../money'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, HttpError } from '../../api/client'
 import type {
@@ -23,6 +26,14 @@ const newIdempotencyKey = () =>
   (crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`)
 
 export function AddArticlePage({ onBack }: { onBack: () => void }) {
+  const notify = useToast()
+  const [pendingPhotos, setPendingPhotos] = useState<Array<{ colourId: string; file: File; variantId: number }>>([])
+  const [photoProgress, setPhotoProgress] = useState('')
+  const [keepDetails, setKeepDetails] = useState(true)
+  const [savedDetails, setSavedDetails] = useState('')
+  const [colourQuery, setColourQuery] = useState('')
+  const [fillQuantity, setFillQuantity] = useState('')
+  const submitLock = useRef(false)
   const [lookups, setLookups] = useState<Lookups | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -50,15 +61,10 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
   const [duplicates, setDuplicates] = useState<DuplicateSize[] | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
-  const [successToast, setSuccessToast] = useState<string | null>(null)
   const photoPreviews = useMemo(() => Object.fromEntries(
     Object.entries(photos).map(([colourId, file]) => [colourId, URL.createObjectURL(file)]),
   ), [photos])
   useEffect(() => () => Object.values(photoPreviews).forEach(url => URL.revokeObjectURL(url)), [photoPreviews])
-  const toastTimer = useRef<number | null>(null)
-
-  useEffect(() => () => { if (toastTimer.current !== null) window.clearTimeout(toastTimer.current) }, [])
-
   // One key per form session. Reused across retries so a double-tap is harmless;
   // reset only after a submission actually succeeds.
   const idempotencyKey = useRef(newIdempotencyKey())
@@ -117,28 +123,52 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
       setPreviewLoading(false)
       return
     }
+    const controller = new AbortController()
     let cancelled = false
     setPreviewLoading(true)
     setPreviews({})
     const timer = setTimeout(() => {
-      Promise.all(selectedLines.map(line => api.previewCode({
-        articleTypeId: Number(sel.articleTypeId),
-        brandId: Number(sel.brandId),
-        materialId: Number(sel.materialId),
-        colourId: line.colourId,
-        sizeId: line.sizeId,
-      }).then(preview => [line.key, preview] as const)))
-        .then(rows => {
-          if (!cancelled) setPreviews(Object.fromEntries(rows))
-        })
+      const requests = selectedLines.map(line => ({
+        articleTypeId: Number(sel.articleTypeId), brandId: Number(sel.brandId), materialId: Number(sel.materialId),
+        colourId: line.colourId, sizeId: line.sizeId,
+      }))
+      async function check() {
+        const results: PreviewResponse[] = []
+        for (let i = 0; i < requests.length; i += 100) results.push(...await api.previewBatch(requests.slice(i, i + 100), controller.signal))
+        return Object.fromEntries(selectedLines.map((line, index) => [line.key, results[index]]))
+      }
+      check().then(rows => { if (!cancelled) setPreviews(rows) })
         .catch(() => {
           if (!cancelled) setPreviews({})
         })
         .finally(() => { if (!cancelled) setPreviewLoading(false) })
     }, 150)
-    return () => { cancelled = true; clearTimeout(timer) }
+    return () => { cancelled = true; controller.abort(); clearTimeout(timer) }
   }, [attributesSelected, selectedLineKey, previewVersion, sel.articleTypeId, sel.brandId, sel.materialId])
 
+  const totalPieces = selectedLines.reduce((sum, line) => sum + Number(line.quantity), 0)
+  const detailsSignature = JSON.stringify([sel, colourIds, buyingPrice, sellingPrice, purchaseReference, reorderLevel])
+  const hasDetails = Boolean(sel.articleTypeId || sel.materialId || sel.brandId || colourIds.length || buyingPrice || sellingPrice || purchaseReference || reorderLevel)
+  const dirty = selectedLines.length > 0 || Object.keys(photos).length > 0 || pendingPhotos.length > 0 || (hasDetails && savedDetails !== detailsSignature)
+  useUnsavedChanges(dirty || submitting)
+  function removeColour(id: string) {
+    setColourIds(current => current.filter(value => value !== id))
+    setQuantities(current => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${id}:`))))
+    setPhotos(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)))
+  }
+  async function retryPhotos() {
+    if (submitLock.current) return
+    submitLock.current = true; setSubmitting(true)
+    const failed: typeof pendingPhotos = []
+    try {
+      for (const [index, photo] of pendingPhotos.entries()) {
+        setPhotoProgress(`Uploading photo ${index + 1} of ${pendingPhotos.length}`)
+        try { await api.uploadArticlePhoto(photo.variantId, photo.file) } catch { failed.push(photo) }
+      }
+      setPendingPhotos(failed)
+      notify(failed.length ? 'warn' : 'ok', failed.length ? `${failed.length} photos still need retrying.` : 'Photos saved successfully.')
+    } finally { setPhotoProgress(''); setSubmitting(false); submitLock.current = false }
+  }
   const margin = useMemo(() => {
     const buy = Number(buyingPrice), sell = Number(sellingPrice)
     if (!buy || !sell || Number.isNaN(buy) || Number.isNaN(sell)) return null
@@ -150,7 +180,7 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
    */
   function handleFormSubmit(e: FormEvent) {
     e.preventDefault()
-    if (previewLoading || selectedLines.length === 0) return
+    if (submitLock.current || !canSubmit) return
     if (selectedLines.some(line => !previews[line.key])) {
       setBanner({ kind: 'err', text: 'Could not check the selected sizes. Please try again.' })
       setPreviewVersion(version => version + 1)
@@ -171,6 +201,8 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
    * @param updateExistingSellingPrice whether to apply the form's price to existing sizes.
    */
   async function submit(updateExistingSellingPrice: boolean) {
+    if (submitLock.current) return
+    submitLock.current = true
     setSubmitting(true)
     setBanner(null)
     try {
@@ -193,38 +225,39 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
         })),
       }, idempotencyKey.current)
 
-      let failedPhotos = 0
-      for (const [colourId, file] of Object.entries(photos)) {
+      const failures: typeof pendingPhotos = []
+      const uploads = Object.entries(photos).filter(([colourId]) => selectedLines.some(line => String(line.colourId) === colourId))
+      for (const [position, [colourId, file]] of uploads.entries()) {
         const index = selectedLines.findIndex(line => String(line.colourId) === colourId)
-        if (index < 0) continue
-        try { await api.uploadArticlePhoto(res.items[index].variantId, file) }
-        catch { failedPhotos++ }
+        const variantId = res.items[index].variantId
+        setPhotoProgress(`Uploading photo ${position + 1} of ${uploads.length}`)
+        try { await api.uploadArticlePhoto(variantId, file) }
+        catch { failures.push({ colourId, file, variantId }) }
       }
-
-      const message = `Added ${res.items.length} size${res.items.length === 1 ? '' : 's'} to inventory successfully.`
-      setSuccessToast(message)
-      if (toastTimer.current !== null) window.clearTimeout(toastTimer.current)
-      toastTimer.current = window.setTimeout(() => setSuccessToast(null), 4500)
+      setPendingPhotos(failures)
+      notify(failures.length ? 'warn' : 'ok', `Saved ${res.items.length} variants and ${totalPieces} pieces.${failures.length ? ` ${failures.length} photos need retrying.` : ''}`)
       setDuplicates(null)
       setPhotos({})
       setQuantities({})
       setPreviews({})
       idempotencyKey.current = newIdempotencyKey()
-      if (failedPhotos) setBanner({ kind: 'err', text: `Stock was saved, but ${failedPhotos} photo${failedPhotos === 1 ? '' : 's'} could not be uploaded. Add them from the article detail page.` })
+      if (!keepDetails) resetForm()
+      else setSavedDetails(detailsSignature)
     } catch (e) {
       if (e instanceof HttpError && ['ARTICLE_EXISTS', 'ARTICLE_MISSING'].includes(e.body.code)) {
         setDuplicates(null)
         setBanner({ kind: 'err', text: 'A selected size changed while you were entering stock. Review the sizes and submit again.' })
         setPreviewVersion(version => version + 1)
       } else {
-        setBanner({ kind: 'err', text: e instanceof Error ? e.message : 'Something went wrong' })
+        const message = e instanceof Error ? e.message : 'Something went wrong'; setBanner({ kind: 'err', text: message }); notify('err', message)
       }
     } finally {
-      setSubmitting(false)
+      setSubmitting(false); setPhotoProgress(''); submitLock.current = false
     }
   }
 
   function resetForm() {
+    setSavedDetails('')
     setSel(EMPTY)
     setColourIds([])
     setPhotos({})
@@ -241,9 +274,9 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
   }
 
   const canSubmit = attributesSelected && selectedLines.length > 0
-    && selectedLines.every(line => Boolean(previews[line.key]))
-    && Number(buyingPrice) >= 0 && buyingPrice !== ''
-    && Number(sellingPrice) >= 0 && sellingPrice !== ''
+    && selectedLines.every(line => Boolean(previews[line.key]) && Number.isInteger(Number(line.quantity))) && pendingPhotos.length === 0
+    && Number.isFinite(Number(buyingPrice)) && Number(buyingPrice) >= 0 && buyingPrice !== ''
+    && Number.isFinite(Number(sellingPrice)) && Number(sellingPrice) >= 0 && sellingPrice !== ''
     && wholesalerId !== '' && staffId !== '' && !previewLoading && !submitting
 
   if (loadError) {
@@ -251,7 +284,7 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
       <div className="page">
         <div className="banner err">
           Could not reach the server: {loadError}
-          <br />Is the backend running on port 8080?
+          <br /><button type="button" onClick={() => location.reload()}>Retry</button>
         </div>
       </div>
     )
@@ -260,7 +293,7 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
   if (!lookups) return <div className="page"><p className="muted">Loading…</p></div>
 
   return (
-    <div className="page">
+    <div className="page article-add-page">
       <header className="page-head">
         <button type="button" className="link" onClick={onBack}>&larr; Dashboard</button>
         <h1>Add article to inventory</h1>
@@ -271,9 +304,12 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
       </header>
 
       {banner && <div className={`banner ${banner.kind}`}>{banner.text}</div>}
-      {successToast && <div className="success-toast" role="status" aria-live="polite">{successToast}</div>}
+      {pendingPhotos.length > 0 && <div className="banner warn">Stock saved. {pendingPhotos.length} photos need retrying. <button type="button" disabled={submitting} onClick={() => void retryPhotos()}>Retry photos</button> <button type="button" disabled={submitting} onClick={() => { if (window.confirm('Discard failed photos?')) setPendingPhotos([]) }}>Discard photos</button></div>}
+      {photoProgress && <p role="status">{photoProgress}</p>}
 
       <form className="card" onSubmit={handleFormSubmit}>
+        <fieldset disabled={submitting} className="article-form-fields">
+        <h2 className="section-title">Product details</h2>
         <div className="grid">
           <label className="field">
             <span>Type of article</span>
@@ -324,20 +360,19 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
           <div className="field colour-picker">
             <span>Colours <em className="hint">select one or more</em></span>
             <div className="colour-picker-control">
-              <button type="button" className="colour-picker-trigger" onClick={() => setColourMenuOpen(open => !open)}>
+              <button type="button" className="colour-picker-trigger" aria-expanded={colourMenuOpen} onClick={() => setColourMenuOpen(open => !open)}>
                 {colourIds.length === 0 ? 'Choose colours' : `${colourIds.length} colour${colourIds.length === 1 ? '' : 's'} selected`}
                 <span aria-hidden="true">⌄</span>
               </button>
               {colourMenuOpen && (
                 <div className="colour-menu" role="group" aria-label="Choose colours">
-                  {lookups.colours.map(c => (
+                  <input aria-label="Find colour" placeholder="Find colour" value={colourQuery} onChange={e => setColourQuery(e.target.value)} />
+                  {lookups.colours.filter(c => c.name.toLowerCase().includes(colourQuery.toLowerCase())).map(c => (
                     <label key={c.id} className={`colour-option ${colourIds.includes(String(c.id)) ? 'selected' : ''}`}>
                       <input
                         type="checkbox"
                         checked={colourIds.includes(String(c.id))}
-                        onChange={e => setColourIds(current => e.target.checked
-                          ? [...current, String(c.id)]
-                          : current.filter(id => id !== String(c.id)))}
+                        onChange={e => e.target.checked ? setColourIds(current => [...current, String(c.id)]) : removeColour(String(c.id))}
                       />
                       <span className="swatch sm" style={{ background: c.hex ?? 'transparent' }} />
                       {c.name}
@@ -350,7 +385,7 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
               <div className="selected-colour-summary">
                 {colourIds.map(id => lookups.colours.find(c => String(c.id) === id)).filter(Boolean).map(c => (
                   <span key={c!.id} className="selected-colour-chip">
-                    <span className="swatch sm" style={{ background: c!.hex ?? 'transparent' }} />{c!.name}
+                    <span className="swatch sm" style={{ background: c!.hex ?? 'transparent' }} />{c!.name}<button type="button" className="link" aria-label={`Remove ${c!.name}`} onClick={() => removeColour(String(c!.id))}>×</button>
                   </span>
                 ))}
               </div>
@@ -367,8 +402,10 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
             return <label className="field" key={colourId}>
               <span>{colour?.name ?? 'Colour'} photo</span>
               {photoPreviews[colourId] && <img className="article-photo-preview" src={photoPreviews[colourId]} alt={`${colour?.name ?? 'Article'} preview`} />}
-              <input type="file" accept="image/jpeg,image/png" onChange={event => {
+              {photos[colourId] && <button type="button" className="ghost small-btn" onClick={() => setPhotos(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== colourId)))}>Remove selected photo</button>}
+              <input key={photos[colourId] ? 'chosen' : 'empty'} type="file" accept="image/jpeg,image/png" onChange={event => {
                 const file = event.target.files?.[0]
+                if (file && (!['image/jpeg','image/png'].includes(file.type) || file.size > 8 * 1024 * 1024)) { notify('err', 'Choose a JPEG or PNG under 8 MB.'); event.target.value = ''; return }
                 setPhotos(current => { const next = { ...current }; if (file) next[colourId] = file; else delete next[colourId]; return next })
               }} />
             </label>
@@ -383,8 +420,9 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
             </div>
             {selectedLines.length > 0 && <span className="tag ok">{selectedLines.length} selected</span>}
           </div>
-          {availableSizes.length === 0 ? (
-            <p className="muted">Choose an article type to see its sizes.</p>
+          {attributesSelected && <div className="variant-filter-bar"><label className="field"><span>Fill all quantities</span><input type="number" min="0" step="1" value={fillQuantity} onChange={e => setFillQuantity(e.target.value)} /></label><button type="button" className="ghost" disabled={!fillQuantity || Number(fillQuantity) < 0 || !Number.isInteger(Number(fillQuantity))} onClick={() => { if (!selectedLines.length || window.confirm('Replace entered quantities?')) setQuantities(Object.fromEntries(colourIds.flatMap(colour => availableSizes.map(size => [`${colour}:${size.id}`, fillQuantity])))) }}>Fill all</button></div>}
+          {availableSizes.length === 0 || colourIds.length === 0 ? (
+            <p className="muted">Choose an article type and colours to enter stock.</p>
           ) : (
             <div className="table-scroll">
               <table className="batch-size-table">
@@ -430,6 +468,7 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
           )}
         </section>
 
+        <h2 className="section-title">Purchase details</h2>
         <div className="grid">
           <label className="field">
             <span>
@@ -480,6 +519,7 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
           )}
         </div>
 
+        <h2 className="section-title">Pricing and reorder alert</h2>
         <div className="grid prices">
           <label className="field">
             <span>Buying price</span>
@@ -529,11 +569,16 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
           </div>
         </div>
 
-        <div className="actions">
+        </fieldset>
+        {!canSubmit && !submitting && <p className="muted small" role="status">{!attributesSelected ? 'Choose product details and colours.' : !selectedLines.length ? 'Enter at least one quantity.' : previewLoading ? 'Checking selected variants…' : pendingPhotos.length ? 'Retry or discard failed photos first.' : !selectedLines.every(line => previews[line.key]) ? 'Variant check unavailable. Change a quantity or retry below.' : 'Complete prices, supplier, staff and valid quantities.'}</p>}
+        {!previewLoading && selectedLines.length > 0 && !selectedLines.every(line => previews[line.key]) && <button type="button" className="ghost" onClick={() => setPreviewVersion(n => n + 1)}>Retry variant check</button>}
+        <div className="form-summary"><strong>{selectedLines.length} variants · {totalPieces} pieces</strong><span>Total purchase {rupees(totalPieces * Number(buyingPrice || 0))}</span></div>
+        <label className="inline-check"><input type="checkbox" checked={keepDetails} disabled={submitting} onChange={e => setKeepDetails(e.target.checked)} /> Keep article details for next purchase</label>
+        <div className="actions form-save-bar">
           <button type="submit" className="primary" disabled={!canSubmit}>
-            {submitting ? 'Saving…' : previewLoading ? 'Checking variants…' : `Save ${selectedLines.length} selected variants`}
+            {submitting ? (photoProgress || 'Saving stock…') : previewLoading ? 'Checking variants…' : keepDetails ? `Save ${selectedLines.length} variants & add another` : `Save ${selectedLines.length} variants`}
           </button>
-          <button type="button" className="ghost" onClick={resetForm} disabled={submitting}>
+          <button type="button" className="ghost" onClick={() => { if (!dirty || window.confirm('Clear entered details?')) resetForm() }} disabled={submitting}>
             Clear
           </button>
         </div>
@@ -549,7 +594,7 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
             })
             setSel(s => ({ ...s, brandId: String(brand.id) }))
             setShowNewBrand(false)
-            setBanner({ kind: 'ok', text: `Added ${brand.name} with code ${brand.code}.` })
+            notify('ok', `Added ${brand.name} with code ${brand.code}.`)
           }}
         />
       )}
@@ -564,7 +609,7 @@ export function AddArticlePage({ onBack }: { onBack: () => void }) {
             })
             setWholesalerId(String(wholesaler.id))
             setShowNewWholesaler(false)
-            setBanner({ kind: 'ok', text: `Added ${wholesaler.name}.` })
+            notify('ok', `Added ${wholesaler.name}.`)
           }}
         />
       )}

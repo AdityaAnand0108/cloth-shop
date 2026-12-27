@@ -46,20 +46,29 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.status === 204 ? (undefined as T) : res.json()
 }
 
+let lookupCache: { value: Promise<Lookups>; expires: number } | undefined
+export function clearLookupCache() { lookupCache = undefined }
+window.addEventListener('shop-access-denied', clearLookupCache)
+
 export const api = {
-  lookups: () => request<Lookups>('/lookups'),
+  lookups: () => {
+    if (lookupCache && lookupCache.expires > Date.now()) return lookupCache.value
+    const value = request<Lookups>('/lookups').catch(error => { if (lookupCache?.value === value) clearLookupCache(); throw error })
+    lookupCache = { value, expires: Date.now() + 60_000 }
+    return value
+  },
 
   createBrand: (name: string, code?: string) =>
     request<LookupItem>('/brands', {
       method: 'POST',
       body: JSON.stringify({ name, code: code || null }),
-    }),
+    }).then(value => { clearLookupCache(); return value }),
 
   createWholesaler: (body: { name: string; phone: string; address: string }) =>
     request<WholesalerItem>('/wholesalers', {
       method: 'POST',
       body: JSON.stringify(body),
-    }),
+    }).then(value => { clearLookupCache(); return value }),
 
   previewCode: (body: {
     articleTypeId: number; brandId: number; materialId: number
@@ -69,6 +78,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  previewBatch: (variants: Array<{ articleTypeId: number; brandId: number; materialId: number; colourId: number; sizeId: number }>, signal?: AbortSignal) =>
+    request<PreviewResponse[]>('/articles/preview-batch', { method: 'POST', body: JSON.stringify({ variants }), signal }),
 
   /**
    * The idempotency key is generated once when the form is opened and reused for
@@ -187,9 +199,9 @@ export const api = {
   day: (date?: string) =>
     request<DaySummary>(`/sales/day${date ? `?date=${date}` : ''}`),
 
-  dashboardReport: (from: string, to: string) => {
+  dashboardReport: (from: string, to: string, signal?: AbortSignal) => {
     const params = new URLSearchParams({ from, to })
-    return request<DashboardReport>(`/dashboard/report?${params}`)
+    return request<DashboardReport>(`/dashboard/report?${params}`, { signal })
   },
   stockAlerts: (kind: StockAlertKind, page = 0) =>
     request<StockAlerts>(`/dashboard/stock-alerts?kind=${kind}&page=${page}`),

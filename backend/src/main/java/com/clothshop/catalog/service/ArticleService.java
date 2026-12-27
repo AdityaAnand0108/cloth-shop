@@ -86,6 +86,42 @@ public class ArticleService {
                 .orElseGet(() -> new PreviewResponse(code, false, null));
     }
 
+    @Transactional(readOnly = true)
+    public List<PreviewResponse> previewBatch(List<PreviewRequest> requests) {
+        PreviewRequest first = requests.getFirst();
+        if (requests.stream().anyMatch(row -> !row.articleTypeId().equals(first.articleTypeId())
+                || !row.brandId().equals(first.brandId()) || !row.materialId().equals(first.materialId()))) {
+            throw ApiException.badRequest("MIXED_PREVIEW_GROUP", "Choose a single product type, brand and material for each preview batch.");
+        }
+        List<Selection> selections = requests.stream().map(row -> resolve(row.articleTypeId(), row.brandId(),
+                row.materialId(), row.colourId(), row.sizeId())).toList();
+        List<String> codes = selections.stream().map(sel -> {
+            requireSizeMatchesArticle(sel);
+            return codeGenerator.generate(sel.type(), sel.brand(), sel.material(), sel.colour(), sel.size());
+        }).toList();
+        List<ProductVariant> candidates = variants.findPreviewCandidates(codes, first.articleTypeId(), first.brandId(),
+                first.materialId(), requests.stream().map(PreviewRequest::colourId).distinct().toList(),
+                requests.stream().map(PreviewRequest::sizeId).distinct().toList());
+        Map<String, ProductVariant> byCode = candidates.stream().collect(Collectors.toMap(ProductVariant::getArticleCode, v -> v));
+        Map<String, ProductVariant> byCombination = candidates.stream().filter(v ->
+                v.getProduct().getArticleType().getId().equals(first.articleTypeId()) && v.getProduct().getBrand().getId().equals(first.brandId())
+                && v.getProduct().getMaterial().getId().equals(first.materialId())).collect(Collectors.toMap(
+                        v -> v.getColour().getId() + ":" + v.getSize().getId(), v -> v));
+        Map<Long, BigDecimal> stock = inventory.onHandByVariantAtLocation(candidates.stream().map(ProductVariant::getId).toList(), inventory.defaultLocation().getId());
+        List<PreviewResponse> result = new java.util.ArrayList<>();
+        for (int i = 0; i < requests.size(); i++) {
+            PreviewRequest row = requests.get(i);
+            String code = codes.get(i);
+            ProductVariant variant = byCombination.get(row.colourId() + ":" + row.sizeId());
+            if (variant == null && byCode.containsKey(code)) {
+                throw ApiException.conflict("ARTICLE_CODE_RESERVED", "This code belongs to an existing article with corrected details. Use its existing code or choose a different combination.", Map.of("articleCode", code));
+            }
+            result.add(variant == null ? new PreviewResponse(code, false, null) : new PreviewResponse(variant.getArticleCode(), true,
+                    describe(variant, stock.getOrDefault(variant.getId(), BigDecimal.ZERO))));
+        }
+        return result;
+    }
+
     // ------------------------------------------------------------------
     // Add - the whole point of the module
     // ------------------------------------------------------------------
@@ -624,6 +660,10 @@ public class ArticleService {
     }
 
     private ExistingArticle describe(ProductVariant v) {
+        return describe(v, inventory.onHand(v.getId(), inventory.defaultLocation().getId()));
+    }
+
+    private ExistingArticle describe(ProductVariant v, BigDecimal quantity) {
         return new ExistingArticle(
                 v.getId(),
                 v.getArticleCode(),
@@ -633,6 +673,6 @@ public class ArticleService {
                 v.getAvgCost(),
                 v.getLastBuyingPrice(),
                 v.getSellingPrice(),
-                inventory.onHand(v.getId(), inventory.defaultLocation().getId()));
+                quantity);
     }
 }

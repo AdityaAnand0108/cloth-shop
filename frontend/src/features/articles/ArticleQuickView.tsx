@@ -1,3 +1,4 @@
+import { useToast } from '../../ToastContext'
 import { useEffect, useRef, useState } from 'react'
 import type { ArticleDetail, ArticleListItem } from '../../api/types'
 import { api } from '../../api/client'
@@ -22,6 +23,7 @@ export function ArticleQuickView({ item, onClose, onSelect, onEdit, onReceiveSto
   item: ArticleListItem, onClose: () => void, onSelect: (id: number) => void, onEdit: (id: number) => void,
   onReceiveStock: (id: number) => void, onRefresh: () => void
 }) {
+  const notify = useToast()
   const dialog = useRef<HTMLDialogElement>(null)
   const [detail, setDetail] = useState<ArticleDetail | null>(null)
   const [error, setError] = useState('')
@@ -36,7 +38,7 @@ export function ArticleQuickView({ item, onClose, onSelect, onEdit, onReceiveSto
   }, [item.variantId])
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true); setError('')
-    try { await action(); setDetail(await api.article(item.variantId)); onRefresh(); setArchiveOpen(false) }
+    try { await action(); notify('ok', 'Catalogue status updated.'); setDetail(await api.article(item.variantId)); onRefresh(); setArchiveOpen(false) }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not complete action') }
     finally { setBusy(false) }
   }
