@@ -27,7 +27,6 @@ import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.multipart.MultipartFile;
@@ -166,12 +165,14 @@ public class ArticleController {
                                       @RequestParam(required = false) Long sizeId,
                                       @RequestParam(defaultValue = "ACTIVE") String view,
                                       @RequestParam(defaultValue = "ALL") String stock,
+                                      @RequestParam(defaultValue = "ALL") String photo,
+                                      @RequestParam(defaultValue = "RELEVANCE") String sort,
                                       @RequestParam(defaultValue = "0") int page,
                                       @RequestParam(defaultValue = "25") int size) {
 
-        ArticleFilter filter = new ArticleFilter(q, articleTypeId, brandId, materialId, colourId, sizeId, view, stock);
-        return articles.list(filter, PageRequest.of(page, Math.min(size, 200),
-                Sort.by(Sort.Direction.DESC, "id")));
+        ArticleFilter filter = new ArticleFilter(q, articleTypeId, brandId, materialId, colourId, sizeId, view, stock, photo);
+        if (page < 0 || size < 1) throw com.clothshop.common.ApiException.badRequest("PAGINATION", "Invalid page or size.");
+        return articles.list(filter, PageRequest.of(page, Math.min(size, 200)), sort);
     }
 
     @GetMapping("/summary")
@@ -182,7 +183,8 @@ public class ArticleController {
                                         @RequestParam(required = false) Long colourId,
                                         @RequestParam(required = false) Long sizeId,
                                         @RequestParam(defaultValue = "ACTIVE") String view,
-                                        @RequestParam(defaultValue = "ALL") String stock) {
-        return articles.summarize(new ArticleFilter(q, articleTypeId, brandId, materialId, colourId, sizeId, view, stock));
+                                        @RequestParam(defaultValue = "ALL") String stock,
+                                        @RequestParam(defaultValue = "ALL") String photo) {
+        return articles.summarize(new ArticleFilter(q, articleTypeId, brandId, materialId, colourId, sizeId, view, stock, photo));
     }
 }

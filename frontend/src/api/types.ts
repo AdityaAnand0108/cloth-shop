@@ -149,7 +149,8 @@ export type ArticleFilters = {
   colourId: string
   sizeId: string
   view: 'ACTIVE' | 'ARCHIVED'
-  stock: 'ALL' | 'IN_STOCK' | 'OUT_OF_STOCK'
+  stock: 'ALL' | 'IN_STOCK' | 'OUT_OF_STOCK' | 'LOW_STOCK' | 'AWAITING_RESTOCK'
+  photo: 'ALL' | 'MISSING'
 }
 
 export type ArticleListItem = {
@@ -168,6 +169,12 @@ export type ArticleListItem = {
   qtyOnHand: number
   status: string
   photoUrl: string | null
+  reorderLevel: number
+  awaitingRestock: boolean
+  zeroSince: string | null
+  archivedAt: string | null
+  lastSaleAt: string | null
+  createdAt: string
 }
 
 export type LedgerEntry = {

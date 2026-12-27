@@ -428,37 +428,13 @@ public class ArticleService {
     // ------------------------------------------------------------------
 
     @Transactional(readOnly = true)
-    public Page<ArticleListItem> list(ArticleFilter filter, Pageable pageable) {
-        Page<ProductVariant> page = variants.search(
-                filter.q(), filter.articleTypeId(), filter.brandId(),
-                filter.materialId(), filter.colourId(), filter.sizeId(), filter.view(), filter.stock(), pageable);
-
-        Map<Long, BigDecimal> stock = inventory.onHandByVariant(
-                page.getContent().stream().map(ProductVariant::getId).toList());
-        Map<Long, String> photoUrls = photos.urlsFor(page.getContent());
-
-        return page.map(v -> new ArticleListItem(
-                v.getId(),
-                v.getArticleCode(),
-                v.getProduct().getDisplayName(),
-                v.getProduct().getArticleType().getName(),
-                v.getProduct().getBrand().getName(),
-                v.getProduct().getMaterial().getName(),
-                v.getColour().getName(),
-                v.getColour().getHex(),
-                v.getSize().getName(),
-                v.getAvgCost(),
-                v.getLastBuyingPrice(),
-                v.getSellingPrice(),
-                stock.getOrDefault(v.getId(), BigDecimal.ZERO),
-                v.getStatus(), photoUrls.get(v.getId())));
+    public Page<ArticleListItem> list(ArticleFilter filter, Pageable pageable, String sort) {
+        return new ArticleSearchRepository(jdbc).list(filter, pageable, sort, photos::searchUrl);
     }
 
     @Transactional(readOnly = true)
     public ArticleSearchSummary summarize(ArticleFilter filter) {
-        List<ArticleSummaryRow> rows = variants.summarizeSearch(
-                filter.q(), filter.articleTypeId(), filter.brandId(), filter.materialId(),
-                filter.colourId(), filter.sizeId(), filter.view(), filter.stock());
+        List<ArticleSummaryRow> rows = new ArticleSearchRepository(jdbc).summarize(filter);
         long matching = 0;
         long inStock = 0;
         BigDecimal units = BigDecimal.ZERO;

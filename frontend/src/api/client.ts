@@ -144,8 +144,8 @@ export const api = {
    * rather than having to interpret an empty value. Pass a signal to drop the
    * response of a search the user has already typed past.
    */
-  listArticles: (filters: Partial<ArticleFilters> = {}, signal?: AbortSignal, page = 0, size = 200) => {
-    const params = new URLSearchParams({ size: String(size), page: String(page) })
+  listArticles: (filters: Partial<ArticleFilters> = {}, signal?: AbortSignal, page = 0, size = 200, sort = 'RELEVANCE') => {
+    const params = new URLSearchParams({ size: String(size), page: String(page), sort })
     for (const [key, value] of Object.entries(filters)) {
       if (value) params.set(key, value)
     }

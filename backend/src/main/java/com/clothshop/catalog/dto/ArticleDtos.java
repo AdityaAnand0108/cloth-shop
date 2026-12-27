@@ -230,14 +230,19 @@ public final class ArticleDtos {
             Long colourId,
             Long sizeId,
             String view,
-            String stock
+            String stock,
+            String photo
     ) {
         /** Null and blank are the same thing to the query, so normalise once here. */
         public ArticleFilter {
             q = (q == null) ? "" : q.trim();
             view = "ARCHIVED".equalsIgnoreCase(view) ? "ARCHIVED" : "ACTIVE";
-            stock = "IN_STOCK".equalsIgnoreCase(stock) ? "IN_STOCK"
-                    : "OUT_OF_STOCK".equalsIgnoreCase(stock) ? "OUT_OF_STOCK" : "ALL";
+            stock = switch (stock == null ? "" : stock.toUpperCase(java.util.Locale.ROOT)) {
+                case "IN_STOCK", "OUT_OF_STOCK", "LOW_STOCK", "AWAITING_RESTOCK" -> stock.toUpperCase(java.util.Locale.ROOT);
+                default -> "ALL";
+            };
+            photo = "MISSING".equalsIgnoreCase(photo) ? "MISSING" : "ALL";
+            if (q.length() > 160) throw com.clothshop.common.ApiException.badRequest("SEARCH_LENGTH", "Search must be at most 160 characters.");
         }
     }
 
@@ -256,7 +261,13 @@ public final class ArticleDtos {
             BigDecimal sellingPrice,
             BigDecimal qtyOnHand,
             String status,
-            String photoUrl
+            String photoUrl,
+            BigDecimal reorderLevel,
+            boolean awaitingRestock,
+            Instant zeroSince,
+            Instant archivedAt,
+            Instant lastSaleAt,
+            Instant createdAt
     ) {
     }
 

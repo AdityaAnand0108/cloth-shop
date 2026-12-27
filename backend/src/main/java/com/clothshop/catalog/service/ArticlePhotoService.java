@@ -37,16 +37,13 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.time.Duration;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 
 @Service
 public class ArticlePhotoService {
     public record PhotoResponse(String url) {}
-    private record PhotoKey(Long productId, Long colourId) {}
 
     private final ProductVariantRepository variants;
     private final JdbcTemplate jdbc;
@@ -95,17 +92,20 @@ public class ArticlePhotoService {
             throw ApiException.badRequest("PHOTO_SIZE", "Choose an image smaller than 8 MB.");
         }
         byte[] jpeg = normalize(file);
+        byte[] thumbnail = normalize(file, 160);
         String key = "articles/" + variant.getProduct().getId() + "/" + variant.getColour().getId()
-                + "/" + UUID.randomUUID() + ".jpg";
-        s3.putObject(PutObjectRequest.builder().bucket(bucket).key(key).contentType("image/jpeg")
-                .cacheControl("private, max-age=3600").build(), RequestBody.fromBytes(jpeg));
+                + "/" + "v2-" + UUID.randomUUID() + ".jpg";
         try {
+            s3.putObject(PutObjectRequest.builder().bucket(bucket).key(key).contentType("image/jpeg")
+                    .cacheControl("private, max-age=3600").build(), RequestBody.fromBytes(jpeg));
+            s3.putObject(PutObjectRequest.builder().bucket(bucket).key(thumbnailKey(key)).contentType("image/jpeg")
+                    .cacheControl("private, max-age=3600").build(), RequestBody.fromBytes(thumbnail));
             String previous = keyFor(variant);
             String actor = ((Jwt) SecurityContextHolder.getContext().getAuthentication().getPrincipal()).getSubject();
             jdbc.update("insert into article_photo(product_id,colour_id,object_key,content_type,size_bytes,uploaded_by) "
                     + "values(?,?,?,?,?,?) on conflict(product_id,colour_id) do update set object_key=excluded.object_key, "
                     + "content_type=excluded.content_type,size_bytes=excluded.size_bytes,uploaded_by=excluded.uploaded_by,uploaded_at=now()",
-                    variant.getProduct().getId(), variant.getColour().getId(), key, "image/jpeg", jpeg.length, actor);
+                    variant.getProduct().getId(), variant.getColour().getId(), key, "image/jpeg", jpeg.length + thumbnail.length, actor);
             if (previous != null) enqueueCleanup(previous);
             return new PhotoResponse(signedUrl(key));
         } catch (RuntimeException failure) {
@@ -129,22 +129,13 @@ public class ArticlePhotoService {
         return key == null ? null : signedUrl(key);
     }
 
-    public Map<Long, String> urlsFor(List<ProductVariant> rows) {
-        Map<Long, String> result = new HashMap<>();
-        if (presigner == null || rows.isEmpty()) return result;
-        List<Long> productIds = rows.stream().map(v -> v.getProduct().getId()).distinct().toList();
-        String placeholders = String.join(",", java.util.Collections.nCopies(productIds.size(), "?"));
-        Map<PhotoKey, String> keys = new HashMap<>();
-        jdbc.query("select product_id,colour_id,object_key from article_photo where product_id in (" + placeholders + ")",
-                (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
-                    keys.put(new PhotoKey(rs.getLong(1), rs.getLong(2)), rs.getString(3));
-                }, productIds.toArray());
-        Map<PhotoKey, String> urls = new HashMap<>();
-        for (ProductVariant row : rows) {
-            PhotoKey key = new PhotoKey(row.getProduct().getId(), row.getColour().getId());
-            if (keys.containsKey(key)) result.put(row.getId(), urls.computeIfAbsent(key, k -> signedUrl(keys.get(k))));
-        }
-        return result;
+    public String searchUrl(String key) {
+        if (presigner == null || key == null) return null;
+        return signedUrl(thumbnailKey(key));
+    }
+
+    private String thumbnailKey(String key) {
+        return key.substring(key.lastIndexOf('/') + 1).startsWith("v2-") ? key + ".thumb.jpg" : key;
     }
 
     private String keyFor(ProductVariant variant) {
@@ -175,6 +166,7 @@ public class ArticlePhotoService {
         for (String key : keys) {
             try {
                 s3.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(key).build());
+                if (!thumbnailKey(key).equals(key)) s3.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(thumbnailKey(key)).build());
                 jdbc.update("delete from article_photo_cleanup where object_key=?", key);
             } catch (RuntimeException ignored) {
                 // Retain the queue entry for the next run.
@@ -200,7 +192,9 @@ public class ArticlePhotoService {
         }
     }
 
-    byte[] normalize(MultipartFile file) {
+    byte[] normalize(MultipartFile file) { return normalize(file, 1200); }
+
+    byte[] normalize(MultipartFile file, int maxDimension) {
         try {
             try (var source = file.getInputStream(); ImageInputStream input = ImageIO.createImageInputStream(source)) {
                 if (input == null) throw ApiException.badRequest("PHOTO_FORMAT", "Choose a JPEG or PNG image.");
@@ -215,8 +209,8 @@ public class ArticlePhotoService {
                     int width = reader.getWidth(0), height = reader.getHeight(0);
                     if (width < 1 || height < 1 || (long) width * height > 24_000_000)
                         throw ApiException.badRequest("PHOTO_DIMENSIONS", "Image dimensions are too large.");
-                    double scale = Math.min(1.0, 1400.0 / Math.max(width, height));
-                    int sample = Math.max(1, (int) Math.ceil(Math.max(width, height) / 1400.0));
+                    double scale = Math.min(1.0, (double) maxDimension / Math.max(width, height));
+                    int sample = Math.max(1, (int) Math.ceil(Math.max(width, height) / (double) maxDimension));
                     var readParam = reader.getDefaultReadParam();
                     readParam.setSourceSubsampling(sample, sample, 0, 0);
                     BufferedImage original = reader.read(0, readParam);

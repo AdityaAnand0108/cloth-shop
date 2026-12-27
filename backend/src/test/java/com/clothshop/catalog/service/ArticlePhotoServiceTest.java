@@ -21,9 +21,13 @@ class ArticlePhotoServiceTest {
         var service = new ArticlePhotoService(null, null, "article-photos", "", "", "", "");
         for (int i = 0; i < 10; i++) {
             var normalized = ImageIO.read(new ByteArrayInputStream(service.normalize(file)));
-            assertThat(normalized.getWidth()).isEqualTo(1400);
-            assertThat(normalized.getHeight()).isEqualTo(1050);
+            assertThat(normalized.getWidth()).isEqualTo(1200);
+            assertThat(normalized.getHeight()).isEqualTo(900);
             normalized.flush();
+            var thumbnail = ImageIO.read(new ByteArrayInputStream(service.normalize(file, 160)));
+            assertThat(thumbnail.getWidth()).isEqualTo(160);
+            assertThat(thumbnail.getHeight()).isEqualTo(120);
+            thumbnail.flush();
         }
     }
 }

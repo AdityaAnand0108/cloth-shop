@@ -64,6 +64,9 @@ function Shell({ userName }: { userName: string }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   // Held here so it survives opening an article and coming back.
   const [filters, setFilters] = useState<ArticleFilters>(NO_FILTERS)
+  const [articlePage, setArticlePage] = useState(0)
+  const [articleSize, setArticleSize] = useState(25)
+  const [articleSort, setArticleSort] = useState('RELEVANCE')
 
   const toDashboard = () => setView({ name: 'dashboard' })
   const toArticles = () => setView({ name: 'articles' })
@@ -84,6 +87,14 @@ function Shell({ userName }: { userName: string }) {
             onEdit={editArticle}
             filters={filters}
             setFilters={setFilters}
+            page={articlePage}
+            setPage={setArticlePage}
+            size={articleSize}
+            setSize={setArticleSize}
+            sort={articleSort}
+            setSort={setArticleSort}
+            onAdd={() => setView({ name: 'add-article' })}
+            onReceiveStock={variantId => setView({ name: 'receive-stock', variantId })}
           />
         )
       case 'article':

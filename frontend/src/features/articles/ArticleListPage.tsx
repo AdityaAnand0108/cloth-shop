@@ -1,279 +1,124 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
-import type { ArticleFilters, ArticleListItem, ArticleSearchSummary, Lookups } from '../../api/types'
-import { ArticleTable } from './ArticleTable'
+import type { ArticleFilters, ArticleListItem, Lookups } from '../../api/types'
+import { ArticlePhotoGrid, ArticleTable } from './ArticleTable'
+import { ArticleQuickView } from './ArticleQuickView'
+import { useArticleSearch } from './useArticleSearch'
 
-export const NO_FILTERS: ArticleFilters = {
-  q: '', articleTypeId: '', brandId: '', materialId: '', colourId: '', sizeId: '',
-  view: 'ACTIVE', stock: 'ALL',
+export const NO_FILTERS: ArticleFilters = { q: '', articleTypeId: '', brandId: '', materialId: '', colourId: '', sizeId: '', view: 'ACTIVE', stock: 'ALL', photo: 'ALL' }
+const stockOptions: [ArticleFilters['stock'], string][] = [['ALL','All stock'],['IN_STOCK','In stock'],['LOW_STOCK','Low stock'],['OUT_OF_STOCK','Sold out'],['AWAITING_RESTOCK','Awaiting restock']]
+const sortOptions = [['RELEVANCE','Relevance'],['NEWEST','Newest added'],['CODE','Article code'],['STOCK_ASC','Stock: low to high'],['STOCK_DESC','Stock: high to low'],['PRICE_ASC','Price: low to high'],['PRICE_DESC','Price: high to low'],['OLDEST','Oldest added'],['LAST_SOLD','Least recently sold']]
+
+function csvCell(value: unknown) {
+  const text = String(value ?? '')
+  return '"' + (/^[\s]*[=+\-@\t\r]/.test(text) ? "'" + text : text).replace(/"/g, '""') + '"'
 }
 
-/**
- * Filters live in the parent so that opening an article and coming back does not
- * throw away the search that found it.
- */
-export function ArticleListPage({ onBack, onSelect, onEdit, filters, setFilters }: {
-  onBack: () => void
-  onSelect: (variantId: number) => void
-  onEdit: (variantId: number) => void
-  filters: ArticleFilters
-  setFilters: React.Dispatch<React.SetStateAction<ArticleFilters>>
+export function ArticleListPage({ onBack, onSelect, onEdit, filters, setFilters, page, setPage, size, setSize, sort, setSort, onAdd, onReceiveStock }: {
+  onBack: () => void, onSelect: (id: number) => void, onEdit: (id: number) => void,
+  filters: ArticleFilters, setFilters: React.Dispatch<React.SetStateAction<ArticleFilters>>,
+  page: number, setPage: React.Dispatch<React.SetStateAction<number>>, size: number, setSize: (size: number) => void, sort: string, setSort: (sort: string) => void, onAdd: () => void, onReceiveStock: (id: number) => void
 }) {
   const [lookups, setLookups] = useState<Lookups | null>(null)
-  const [items, setItems] = useState<ArticleListItem[]>([])
-  const [total, setTotal] = useState(0)
-  const [summary, setSummary] = useState<ArticleSearchSummary | null>(null)
-  const [page, setPage] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [lookupError, setLookupError] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [grid, setGrid] = useState(() => window.matchMedia('(max-width: 700px)').matches)
+  const [recent, setRecent] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('bflex.article-searches') ?? '[]') } catch { return [] } })
+  const [advanced, setAdvanced] = useState(false)
+  const [preview, setPreview] = useState<ArticleListItem | null>(null)
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [bulkArchive, setBulkArchive] = useState(false)
+  const [reason, setReason] = useState('')
+  const search = useRef<HTMLInputElement>(null)
+  const { items, total, summary, loading, error, summaryError } = useArticleSearch(filters, page, size, sort, revision)
+  const refresh = () => setRevision(n => n + 1)
 
   useEffect(() => {
-    api.lookups().then(setLookups).catch((e: Error) => setError(e.message))
+    let active = true
+    api.lookups().then(value => { if (active) { setLookups(value); setLookupError(false) } }).catch(() => { if (active) setLookupError(true) })
+    return () => { active = false }
   }, [])
-
-  // Sizes belong to an article type, so narrow them once a type is picked. With no
-  // type chosen every size is fair game.
+  useEffect(() => {
+    const focusSearch = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); search.current?.focus() } }
+    window.addEventListener('keydown', focusSearch)
+    return () => window.removeEventListener('keydown', focusSearch)
+  }, [])
+  useEffect(() => {
+    if (!filters.q.trim()) return
+    const timer = window.setTimeout(() => setRecent(old => {
+      const values = [filters.q.trim(), ...old.filter(q => q !== filters.q.trim())].slice(0, 5)
+      try { localStorage.setItem('bflex.article-searches', JSON.stringify(values)) } catch { /* storage unavailable */ }
+      return values
+    }), 1200)
+    return () => clearTimeout(timer)
+  }, [filters.q])
   const availableSizes = useMemo(() => {
-    if (!lookups) return []
-    const type = lookups.articleTypes.find(a => String(a.id) === filters.articleTypeId)
-    return type ? lookups.sizes.filter(s => s.sizeGroupId === type.sizeGroupId) : lookups.sizes
+    const type = lookups?.articleTypes.find(a => String(a.id) === filters.articleTypeId)
+    return lookups?.sizes.filter(s => !type || s.sizeGroupId === type.sizeGroupId) ?? []
   }, [lookups, filters.articleTypeId])
-
-  // A size left over from the previous article type would match nothing. Drop it.
-  useEffect(() => {
-    if (filters.sizeId && !availableSizes.some(s => String(s.id) === filters.sizeId)) {
-      setFilters(f => ({ ...f, sizeId: '' }))
+  const set = (patch: Partial<ArticleFilters>) => { setPage(0); setSelected(new Set()); setBulkArchive(false); setFilters(f => ({ ...f, ...patch })) }
+  const anyFilter = Object.entries(NO_FILTERS).some(([key, value]) => filters[key as keyof ArticleFilters] !== value)
+  const toggle = (id: number) => setSelected(old => { const next = new Set(old); next.has(id) ? next.delete(id) : next.add(id); return next })
+  const toggleAll = () => setSelected(items.every(a => selected.has(a.variantId)) ? new Set() : new Set(items.map(a => a.variantId)))
+  const pageCount = Math.max(1, Math.ceil(total / size))
+  useEffect(() => { if (!loading && !error && page >= pageCount) setPage(pageCount - 1) }, [loading, error, page, pageCount, setPage])
+  const chosen = items.filter(a => selected.has(a.variantId))
+  const eligible = chosen.filter(a => a.status === 'ACTIVE' && Number(a.qtyOnHand) <= 0)
+  async function bulk(action: 'archive' | 'restock' | 'restore') {
+    const targets = action === 'restore' ? chosen.filter(a => a.status === 'ARCHIVED') : eligible
+    setBusy(true); setMessage('')
+    let success = 0; const failures: string[] = []
+    for (const a of targets) {
+      try {
+        if (action === 'archive') await api.archiveArticle(a.variantId, reason.trim())
+        else if (action === 'restore') await api.restoreArticle(a.variantId)
+        else await api.setAwaitingRestock(a.variantId, true)
+        success++
+      } catch (e) { failures.push(`${a.articleCode}: ${e instanceof Error ? e.message : 'Failed'}`) }
     }
-  }, [availableSizes, filters.sizeId])
-
-  // One debounced, cancellable request per settled set of filters, so typing in the
-  // search box cannot leave a slower earlier response to land last.
-  useEffect(() => {
-    const controller = new AbortController()
-    const timer = setTimeout(() => {
-      setLoading(true)
-      Promise.all([
-        api.listArticles(filters, controller.signal, page),
-        api.articleSearchSummary(filters, controller.signal),
-      ])
-        .then(([result, searchSummary]) => {
-          setItems(result.content)
-          setTotal(result.totalElements)
-          setSummary(searchSummary)
-          setError(null)
-        })
-        .catch((e: Error) => { if (e.name !== 'AbortError') setError(e.message) })
-        .finally(() => { if (!controller.signal.aborted) setLoading(false) })
-    }, 250)
-
-    return () => { controller.abort(); clearTimeout(timer) }
-  }, [filters, page])
-
-  const set = (patch: Partial<ArticleFilters>) => {
-    setPage(0)
-    setFilters(f => ({ ...f, ...patch }))
+    setMessage(`${success} of ${targets.length} updated. ${failures.join(' · ')}`); setBusy(false); setBulkArchive(false); setSelected(new Set()); refresh()
   }
-  const anyFilter = Boolean(filters.q || filters.articleTypeId || filters.brandId || filters.materialId
-    || filters.colourId || filters.sizeId || filters.view !== 'ACTIVE' || filters.stock !== 'ALL')
-  const pageSize = 200
-  const pageCount = Math.max(1, Math.ceil(total / pageSize))
-  const firstVisible = total === 0 ? 0 : page * pageSize + 1
-  const lastVisible = Math.min((page + 1) * pageSize, total)
-
-  return (
-    <div className="page">
-      <header className="page-head">
-        <button type="button" className="link" onClick={onBack}>&larr; Dashboard</button>
-        <h1>All articles</h1>
-        <p className="muted">
-          Search by code or name, or narrow the list with the same five attributes the
-          code is built from.
-        </p>
-      </header>
-
-      {error && <div className="banner err">Could not load articles: {error}</div>}
-
-      <div className="card">
-        <label className="field">
-          <span>Search</span>
-          <input
-            type="text"
-            value={filters.q}
-            onChange={e => set({ q: e.target.value })}
-            placeholder="Article code or name — e.g. TSLE or Levis"
-          />
-        </label>
-
-        <div className="grid">
-          <label className="field">
-            <span>Current stock</span>
-            <select value={filters.stock} onChange={e => set({ stock: e.target.value as ArticleFilters['stock'] })}>
-              <option value="ALL">All stock levels</option>
-              <option value="IN_STOCK">In stock only</option>
-              <option value="OUT_OF_STOCK">Out of stock only</option>
-            </select>
-          </label>
-          <label className="field">
-            <span>Catalogue</span>
-            <select value={filters.view} onChange={e => set({ view: e.target.value as ArticleFilters['view'] })}>
-              <option value="ACTIVE">Current articles</option>
-              <option value="ARCHIVED">Archived articles</option>
-            </select>
-          </label>
-          <label className="field">
-            <span>Type of article</span>
-            <select
-              value={filters.articleTypeId}
-              onChange={e => set({ articleTypeId: e.target.value })}
-            >
-              <option value="">All</option>
-              {lookups?.articleTypes.map(a => (
-                <option key={a.id} value={a.id}>{a.name} ({a.code})</option>
-              ))}
-            </select>
-          </label>
-
-          <label className="field">
-            <span>Material type</span>
-            <select
-              value={filters.materialId}
-              onChange={e => set({ materialId: e.target.value })}
-            >
-              <option value="">All</option>
-              {lookups?.materials.map(m => (
-                <option key={m.id} value={m.id}>{m.name} ({m.code})</option>
-              ))}
-            </select>
-          </label>
-
-          <label className="field">
-            <span>Brand of article</span>
-            <select
-              value={filters.brandId}
-              onChange={e => set({ brandId: e.target.value })}
-            >
-              <option value="">All</option>
-              {lookups?.brands.map(b => (
-                <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
-              ))}
-            </select>
-          </label>
-
-          <label className="field">
-            <span>Colour</span>
-            <div className="with-swatch">
-              <span
-                className="swatch"
-                style={{
-                  background: lookups?.colours.find(c => String(c.id) === filters.colourId)?.hex
-                    ?? 'transparent',
-                }}
-                aria-hidden="true"
-              />
-              <select
-                value={filters.colourId}
-                onChange={e => set({ colourId: e.target.value })}
-              >
-                <option value="">All</option>
-                {lookups?.colours.map(c => (
-                  <option key={c.id} value={c.id}>{c.name} ({c.code})</option>
-                ))}
-              </select>
-            </div>
-          </label>
-
-          <label className="field">
-            <span>Size</span>
-            <select
-              value={filters.sizeId}
-              onChange={e => set({ sizeId: e.target.value })}
-            >
-              <option value="">All</option>
-              {availableSizes.map(s => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </div>
-
-      <section className="card search-summary" aria-label="Search summary">
-        <div className="list-head">
-          <div>
-            <h2 className="section-title">Search summary</h2>
-            <p className="muted small">Across all matches, including results on other pages.</p>
-          </div>
-          {loading && <span className="searching-indicator" role="status">Updating…</span>}
-        </div>
-        <div className="search-summary-metrics">
-          <SummaryMetric label="Matching variants" value={summary?.matchingVariants ?? '—'} />
-          <button type="button" className="search-summary-metric stock-filter-button" aria-pressed={filters.stock === 'IN_STOCK'}
-            onClick={() => set({ stock: filters.stock === 'IN_STOCK' ? 'ALL' : 'IN_STOCK' })}>
-            <span className="stat-label">Variants in stock · click to filter</span><strong>{summary?.inStockVariants ?? '—'}</strong>
-          </button>
-          <SummaryMetric label="Units on hand" value={summary?.unitsOnHand ?? '—'} />
-          <div className="search-summary-detail">
-            <span className="stat-label">Sizes</span>
-            <div className="summary-chips">
-              {summary?.sizes.length
-                ? summary.sizes.map(size => <span className="chip" key={size}>{size}</span>)
-                : <span className="muted">—</span>}
-            </div>
-          </div>
-          <div className="search-summary-detail">
-            <span className="stat-label">Colours</span>
-            <div className="summary-chips">
-              {summary?.colours.length
-                ? summary.colours.map(colour => (
-                  <span className="chip" key={colour.id}>
-                    <span className="swatch sm" style={{ background: colour.hex ?? 'transparent' }} />
-                    {colour.name}
-                  </span>
-                ))
-                : <span className="muted">—</span>}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="card">
-        <div className="list-head">
-          <h2 className="section-title">
-            Articles <span className="count">{total}</span>
-          </h2>
-          {anyFilter && (
-            <button type="button" className="ghost" onClick={() => { setPage(0); setFilters(NO_FILTERS) }}>
-              Clear filters
-            </button>
-          )}
-        </div>
-
-        {loading && items.length === 0
-          ? <p className="muted">Loading…</p>
-          : items.length === 0
-            ? (
-              <p className="muted">
-                {anyFilter
-                  ? 'No articles match these filters.'
-                  : 'Nothing added yet. The first article you add will appear here.'}
-              </p>
-            )
-            : <ArticleTable items={items} onSelect={onSelect} onEdit={onEdit} />}
-        {total > pageSize && (
-          <div className="article-pagination">
-            <span className="muted small">Showing {firstVisible}–{lastVisible} of {total}</span>
-            <div className="row-actions">
-              <button type="button" className="ghost small-btn" disabled={page === 0 || loading} onClick={() => setPage(p => Math.max(0, p - 1))}>Previous</button>
-              <span className="small">Page {page + 1} of {pageCount}</span>
-              <button type="button" className="ghost small-btn" disabled={page + 1 >= pageCount || loading} onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))}>Next</button>
-            </div>
-          </div>
-        )}
-      </section>
-    </div>
-  )
-}
-
-function SummaryMetric({ label, value }: { label: string; value: number | string }) {
-  return <div className="search-summary-metric"><span className="stat-label">{label}</span><strong>{typeof value === 'number' ? value.toLocaleString('en-IN') : value}</strong></div>
+  async function exportCsv() {
+    setBusy(true); setMessage('')
+    try {
+      const lines = [['Code','Article','Brand','Colour','Size','Cost','Selling','Stock','Status','Last sold'].map(csvCell).join(',')]
+      let offset = 0, count = 0
+      do {
+        const result = await api.listArticles(filters, undefined, offset++, 100, sort)
+        for (const a of result.content) lines.push([a.articleCode,a.displayName,a.brand,a.colour,a.size,a.avgCost,a.sellingPrice,a.qtyOnHand,a.status,a.lastSaleAt].map(csvCell).join(','))
+        count += result.content.length
+        if (!result.content.length || count >= result.totalElements) break
+      } while (true)
+      const url = URL.createObjectURL(new Blob(['\uFEFF', lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }))
+      const link = document.createElement('a'); link.href = url; link.download = 'bflex-articles.csv'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setMessage(`Exported ${count} matching variants.`)
+    } catch (e) { setMessage(e instanceof Error ? e.message : 'Export failed') }
+    finally { setBusy(false) }
+  }
+  const field = (label: string, key: 'articleTypeId' | 'brandId' | 'materialId' | 'colourId' | 'sizeId', options: { id: number, name: string }[]) => <label className="field"><span>{label}</span><select value={filters[key]} onChange={e => set(key === 'articleTypeId' ? { articleTypeId: e.target.value, sizeId: '' } : { [key]: e.target.value })}><option value="">All</option>{options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
+  const tableProps = { items, selected, toggle, onSelect: setPreview, onEdit }
+  return <div className="page catalogue-page">
+    <header className="catalogue-heading"><div><button className="link" onClick={onBack}>← Dashboard</button><h1>Articles</h1></div><button onClick={onAdd}>+ Add article</button></header>
+    <section className="card catalogue-controls" aria-label="Search controls">
+      <div className="catalogue-search"><input ref={search} aria-label="Search articles" maxLength={160} placeholder="Search code, name, brand, colour or size" value={filters.q} onChange={e => set({ q: e.target.value })} /><button className="ghost" onClick={() => set({ q: '' })} disabled={!filters.q}>Clear</button></div>
+      {!filters.q && recent.length > 0 && <div className="catalogue-recent"><small>Recent</small>{recent.map(q => <button key={q} className="ghost small-btn" onClick={() => set({q})}>{q}</button>)}</div>}
+      <div className="catalogue-tabs" aria-label="Catalogue"><button aria-pressed={filters.view === 'ACTIVE'} onClick={() => set({ view: 'ACTIVE', stock: 'ALL' })}>Current</button><button aria-pressed={filters.view === 'ARCHIVED'} onClick={() => set({ view: 'ARCHIVED', stock: 'ALL' })}>Archived</button></div>
+      {filters.view === 'ACTIVE' && <div className="catalogue-tabs" aria-label="Stock filters">{stockOptions.map(([value,label]) => <button key={value} aria-pressed={filters.stock === value} onClick={() => set({ stock: value })}>{label}</button>)}</div>}
+      {lookupError && <p className="muted small">Lookup filters unavailable. Search by text is still available.</p>}
+      <div className="catalogue-filters">{field('Type','articleTypeId',lookups?.articleTypes ?? [])}{field('Brand','brandId',lookups?.brands ?? [])}{field('Colour','colourId',lookups?.colours ?? [])}{field('Size','sizeId',availableSizes)}<button className="ghost" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>More filters{filters.materialId || filters.photo !== 'ALL' ? ' •' : ''}</button>{anyFilter && <button className="ghost" onClick={() => set(NO_FILTERS)}>Reset</button>}</div>
+      {advanced && <div className="catalogue-filters">{field('Material','materialId',lookups?.materials ?? [])}<label className="field"><span>Photos</span><select value={filters.photo} onChange={e => set({photo: e.target.value as ArticleFilters['photo']})}><option value="ALL">All photos</option><option value="MISSING">Missing photo</option></select></label></div>}
+    </section>
+    <section className="catalogue-summary" aria-label="Search summary"><span><strong>{summary?.matchingVariants ?? '—'}</strong> Variants</span><button className="ghost" onClick={() => set({ view: 'ACTIVE', stock: filters.stock === 'IN_STOCK' ? 'ALL' : 'IN_STOCK' })}><strong>{summary?.inStockVariants ?? '—'}</strong> In stock</button><span><strong>{summary?.unitsOnHand ?? '—'}</strong> Units</span>{summaryError && <button className="link" onClick={refresh}>Retry summary</button>}</section>
+    <section className="card catalogue-results" aria-busy={loading}>
+      <div className="catalogue-results-head"><div><strong>{loading ? 'Updating…' : `${total.toLocaleString('en-IN')} articles`}</strong><small className="muted">{total ? `Showing ${page * size + 1}–${Math.min((page+1)*size,total)}` : ''}</small></div><div className="catalogue-result-tools"><label className="small">Sort <select value={sort} onChange={e => { setSort(e.target.value); setPage(0); setSelected(new Set()) }}>{sortOptions.map(([v,l]) => <option value={v} key={v}>{l}</option>)}</select></label><label className="small">Rows <select value={size} onChange={e => {setSize(Number(e.target.value)); setPage(0); setSelected(new Set())}}><option>25</option><option>50</option><option>100</option></select></label><button className="ghost small-btn" aria-pressed={!grid} onClick={() => setGrid(false)}>Table</button><button className="ghost small-btn" aria-pressed={grid} onClick={() => setGrid(true)}>Photos</button><button className="ghost small-btn" onClick={() => void exportCsv()} disabled={busy || loading || !total}>Export CSV</button><button className="ghost small-btn" onClick={refresh} disabled={loading}>Refresh</button></div></div>
+      {message && <p role="status" className="banner">{message}</p>}
+      {!loading && chosen.length > 0 && <div className="catalogue-bulk"><strong>{chosen.length} selected</strong>{filters.view === 'ARCHIVED' ? <button disabled={busy} onClick={() => void bulk('restore')}>Restore selected</button> : <><button disabled={busy || !eligible.length} onClick={() => void bulk('restock')}>Mark {eligible.length} for restock</button><button className="ghost" disabled={busy || !eligible.length} onClick={() => setBulkArchive(true)}>Archive {eligible.length}</button></>}<button className="link" onClick={() => setSelected(new Set())}>Clear selection</button></div>}
+      {bulkArchive && <form className="catalogue-bulk" onSubmit={e => {e.preventDefault(); void bulk('archive')}}><label className="field">Reason to archive {eligible.length} sold-out variants<input value={reason} onChange={e => setReason(e.target.value)} required maxLength={255} /></label><button disabled={busy || !reason.trim()}>Confirm archive</button><button type="button" className="ghost" onClick={() => setBulkArchive(false)}>Cancel</button></form>}
+      {error ? <div className="banner err" role="alert">{error} <button className="ghost" onClick={refresh}>Retry</button></div> : loading ? <div className="catalogue-loading" role="status">Loading articles…</div> : items.length === 0 ? <div className="catalogue-loading">No articles match. {anyFilter && <button className="link" onClick={() => set(NO_FILTERS)}>Reset filters</button>}</div> : grid ? <ArticlePhotoGrid {...tableProps} /> : <ArticleTable {...tableProps} toggleAll={toggleAll} />}
+      <div className="article-pagination"><span className="muted small">Page {page+1} of {pageCount}</span><div className="row-actions"><button className="ghost" disabled={page === 0 || loading || busy} onClick={() => {setSelected(new Set());setPage(p => p-1)}}>Previous</button><button className="ghost" disabled={page+1 >= pageCount || loading || busy} onClick={() => {setSelected(new Set());setPage(p => p+1)}}>Next</button></div></div>
+    </section>
+    {preview && <ArticleQuickView item={preview} onClose={() => setPreview(null)} onSelect={onSelect} onEdit={onEdit} onReceiveStock={onReceiveStock} onRefresh={refresh} />}
+  </div>
 }
