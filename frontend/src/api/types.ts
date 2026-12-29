@@ -459,3 +459,6 @@ export type ReturnableBill = {
     availableQuantity: number; unitPrice: number
   }>
 }
+export type StaffRole = 'OWNER' | 'CASHIER'
+export type CurrentStaff = { id: number; name: string; role: StaffRole }
+export type StaffAccount = CurrentStaff & { email: string | null; active: boolean; linked: boolean }

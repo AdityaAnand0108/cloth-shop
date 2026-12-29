@@ -1,3 +1,4 @@
+import { useShopAccess } from '../../ShopAccess'
 import { useToast } from '../../ToastContext'
 import { useEffect, useRef, useState } from 'react'
 import type { ArticleDetail, ArticleListItem } from '../../api/types'
@@ -23,6 +24,7 @@ export function ArticleQuickView({ item, onClose, onSelect, onEdit, onReceiveSto
   item: ArticleListItem, onClose: () => void, onSelect: (id: number) => void, onEdit: (id: number) => void,
   onReceiveStock: (id: number) => void, onRefresh: () => void
 }) {
+  const owner = useShopAccess().role === 'OWNER'
   const notify = useToast()
   const dialog = useRef<HTMLDialogElement>(null)
   const [detail, setDetail] = useState<ArticleDetail | null>(null)
@@ -51,11 +53,11 @@ export function ArticleQuickView({ item, onClose, onSelect, onEdit, onReceiveSto
     {error && <div className="banner err" role="alert">{error}</div>}
     <div className="catalogue-preview-actions">
       {current.status !== 'ARCHIVED' && <AddToCartButton variantId={item.variantId} qtyOnHand={Number(current.qtyOnHand)} />}
-      <button className="ghost" onClick={() => onSelect(item.variantId)}>Full details</button><button className="ghost" onClick={() => onEdit(item.variantId)}>Edit article</button>
-      {current.status === 'ARCHIVED' ? <button disabled={busy} onClick={() => void run(() => api.restoreArticle(item.variantId))}>Restore</button> : <>
+      <button className="ghost" onClick={() => onSelect(item.variantId)}>Full details</button>{owner && <button className="ghost" onClick={() => onEdit(item.variantId)}>Edit article</button>}
+      {owner && (current.status === 'ARCHIVED' ? <button disabled={busy} onClick={() => void run(() => api.restoreArticle(item.variantId))}>Restore</button> : <>
         <button className="ghost" onClick={() => onReceiveStock(item.variantId)}>Receive stock</button>
         {Number(current.qtyOnHand) <= 0 && <><button disabled={busy} className="ghost" onClick={() => void run(() => api.setAwaitingRestock(item.variantId, !current.awaitingRestock))}>{current.awaitingRestock ? 'Cancel planned restock' : 'Mark for restock'}</button><button className="ghost" onClick={() => setArchiveOpen(true)}>Archive</button></>}
-      </>}
+      </>)}
     </div>
     {archiveOpen && <form onSubmit={e => { e.preventDefault(); void run(() => api.archiveArticle(item.variantId, reason.trim())) }}><label className="field">Archive reason<input value={reason} onChange={e => setReason(e.target.value)} required maxLength={255} /></label><button disabled={busy || !reason.trim()} type="submit">Confirm archive</button> <button type="button" className="ghost" onClick={() => setArchiveOpen(false)}>Cancel</button></form>}
     {detail && detail.siblings.length > 0 && <section className="catalogue-siblings"><h3>Other colours and sizes</h3>{detail.siblings.map(sibling => <button type="button" className="ghost" key={sibling.variantId} onClick={() => onSelect(sibling.variantId)}><span>{sibling.colour} · {sibling.size}</span><strong>{sibling.qtyOnHand} left</strong></button>)}</section>}

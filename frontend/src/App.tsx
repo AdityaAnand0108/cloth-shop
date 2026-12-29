@@ -1,3 +1,6 @@
+import { ShopAccess } from './ShopAccess'
+import { StaffPage } from './features/staff/StaffPage'
+import type { CurrentStaff } from './api/types'
 import { ToastProvider } from './ToastContext'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { authClient } from './auth'
@@ -23,6 +26,7 @@ import { BillsPage } from './features/sales/BillsPage'
 
 type View =
   | { name: 'dashboard' }
+  | { name: 'staff' }
   | { name: 'stock-alerts'; kind: StockAlertKind }
   | { name: 'add-article' }
   | { name: 'articles' }
@@ -40,12 +44,13 @@ type View =
 
 export default function App() {
   const { data: session, isPending } = authClient.useSession()
+  const [staff, setStaff] = useState<CurrentStaff | null>(null)
   const [access, setAccess] = useState<'loading' | 'allowed' | 'denied'>('loading')
   useEffect(() => {
     let live = true
     clearLookupCache()
     setAccess('loading')
-    if (session) api.lookups().then(() => { if (live) setAccess('allowed') })
+    if (session) api.currentStaff().then(value => { if (live) { setStaff(value); setAccess('allowed') } })
       .catch(() => { if (live) setAccess('denied') })
     return () => { live = false }
   }, [session?.user.id])
@@ -57,12 +62,13 @@ export default function App() {
   if (isPending) return <p>Checking your session.</p>
   if (!session) return <LoginPage />
   if (access === 'loading') return <p>Checking shop access.</p>
-  if (access === 'denied') return <main className="page"><h1>Shop access unavailable</h1><p>Your account must be an active shop owner. Check your connection or sign in again.</p><button onClick={() => location.reload()}>Retry</button><button onClick={() => void authClient.signOut()}>Sign out</button></main>
-  return <ToastProvider><CartProvider><Shell key={session.user.id} userName={session.user.name} /></CartProvider></ToastProvider>
+  if (access === 'denied') return <main className="page"><h1>Shop access unavailable</h1><p>Your account must be an active shop user. Check your connection or sign in again.</p><button onClick={() => location.reload()}>Retry</button><button onClick={() => void authClient.signOut()}>Sign out</button></main>
+  if (!staff) return null
+  return <ShopAccess.Provider value={staff}><ToastProvider><CartProvider key={session.user.id} userId={session.user.id} owner={staff.role === 'OWNER'}><Shell key={session.user.id} userName={session.user.name || staff.name} owner={staff.role === 'OWNER'} /></CartProvider></ToastProvider></ShopAccess.Provider>
 }
 
-function Shell({ userName }: { userName: string }) {
-  const [view, setView] = useState<View>({ name: 'dashboard' })
+function Shell({ userName, owner }: { userName: string; owner: boolean }) {
+  const [view, setView] = useState<View>(owner ? { name: 'dashboard' } : { name: 'articles' })
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   // Held here so it survives opening an article and coming back.
   const [filters, setFilters] = useState<ArticleFilters>(NO_FILTERS)
@@ -72,15 +78,17 @@ function Shell({ userName }: { userName: string }) {
   const [articleGrid, setArticleGrid] = useState(() => window.matchMedia('(max-width: 700px)').matches)
   const articleScroll = useRef(0)
 
-  const toDashboard = () => setView({ name: 'dashboard' })
+  const toDashboard = () => setView(owner ? { name: 'dashboard' } : { name: 'articles' })
   const toArticles = () => setView({ name: 'articles' })
   const toCart = () => setView({ name: 'cart' })
   const openArticle = (variantId: number) => setView({ name: 'article', variantId })
-  const editArticle = (variantId: number) => setView({ name: 'edit-article', variantId })
+  const editArticle = (variantId: number) => owner && setView({ name: 'edit-article', variantId })
   const openBill = (billId: number) => setView({ name: 'bill', billId })
 
   const page = () => {
     switch (view.name) {
+      case 'staff':
+        return owner ? <StaffPage onBack={toDashboard} /> : null
       case 'add-article':
         return <AddArticlePage onBack={toDashboard} />
       case 'articles':
@@ -144,11 +152,11 @@ function Shell({ userName }: { userName: string }) {
       case 'customers':
         return <CustomerPage onBack={toDashboard} onOpenBill={openBill} />
       case 'bills':
-        return <BillsPage onBack={toDashboard} onOpenBill={openBill} initialFrom={view.from} initialTo={view.to} />
+        return <BillsPage onBack={toDashboard} onOpenBill={openBill} onReturn={saleId => setView({ name: 'return', saleId })} initialFrom={view.from} initialTo={view.to} />
       case 'stock-alerts':
         return <StockAlertsPage initialKind={view.kind} onBack={toDashboard} onOpenArticle={openArticle} onRestock={variantId => setView({ name: 'receive-stock', variantId })} />
       case 'return':
-        return <ReturnPage saleId={view.saleId} onBack={() => openBill(view.saleId)} />
+        return <ReturnPage saleId={view.saleId} onBack={() => openBill(view.saleId)} onOpenBill={openBill} />
       default:
         return (
           <DashboardPage
@@ -169,24 +177,25 @@ function Shell({ userName }: { userName: string }) {
 
   // The bar follows the cart everywhere except the two screens that already are the
   // cart — on those it would only repeat what fills the page.
-  const showCartBar = view.name !== 'cart' && view.name !== 'bill'
+  const showCartBar = view.name !== 'cart' && view.name !== 'bill' && view.name !== 'staff' && view.name !== 'return'
 
   return (
     <div className="app-frame">
       <aside className="app-sidebar" aria-label="Main navigation">
         <div className="app-brand"><span className="app-brand-mark">B</span><span>BFlex</span><button type="button" className="mobile-menu-toggle" aria-expanded={mobileMenuOpen} aria-controls="shop-navigation" onClick={() => setMobileMenuOpen(open => !open)}>{mobileMenuOpen ? 'Close' : 'Menu'}</button></div>
         <nav id="shop-navigation" className={`app-nav ${mobileMenuOpen ? 'mobile-open' : ''}`} onClickCapture={() => setMobileMenuOpen(false)}>
-          <button type="button" className={view.name === 'dashboard' ? 'active' : ''} onClick={toDashboard}><span aria-hidden="true">⌂</span>Overview</button>
+          {owner &&           <button type="button" className={view.name === 'dashboard' ? 'active' : ''} onClick={toDashboard}><span aria-hidden="true">⌂</span>Overview</button>}
           <button type="button" className={view.name === 'articles' || view.name === 'article' || view.name === 'edit-article' ? 'active' : ''} onClick={toArticles}><span aria-hidden="true">▤</span>Articles</button>
-          <button type="button" className={view.name === 'add-article' ? 'active' : ''} onClick={() => setView({ name: 'add-article' })}><span aria-hidden="true">＋</span>Add article</button>
-          <button type="button" className={view.name === 'receive-stock' ? 'active' : ''} onClick={() => setView({ name: 'receive-stock' })}><span aria-hidden="true">⇩</span>Receive stock</button>
-          <button type="button" className={view.name === 'owner-use' ? 'active' : ''} onClick={() => setView({ name: 'owner-use' })}><span aria-hidden="true">↘</span>Owner use</button>
-          <button type="button" className={view.name === 'cart' || view.name === 'bill' ? 'active' : ''} onClick={toCart}><span aria-hidden="true">▱</span>Sales cart</button>
+          {owner &&           <button type="button" className={view.name === 'add-article' ? 'active' : ''} onClick={() => setView({ name: 'add-article' })}><span aria-hidden="true">＋</span>Add article</button>}
+          {owner &&           <button type="button" className={view.name === 'receive-stock' ? 'active' : ''} onClick={() => setView({ name: 'receive-stock' })}><span aria-hidden="true">⇩</span>Receive stock</button>}
+          {owner &&           <button type="button" className={view.name === 'owner-use' ? 'active' : ''} onClick={() => setView({ name: 'owner-use' })}><span aria-hidden="true">↘</span>Owner use</button>}
+          <button type="button" className={view.name === 'cart' || (view.name === 'bill' && view.bill) ? 'active' : ''} onClick={toCart}><span aria-hidden="true">▱</span>Sales cart</button>
           <button type="button" className={view.name === 'customers' ? 'active' : ''} onClick={() => setView({ name: 'customers' })}><span aria-hidden="true">♙</span>Customers</button>
-          <button type="button" className={view.name === 'bills' ? 'active' : ''} onClick={() => setView({ name: 'bills' })}><span aria-hidden="true">▣</span>All bills</button>
-          <button type="button" onClick={() => void authClient.signOut()}>Sign out</button><div className="app-nav-label">Data tools</div>
+          <button type="button" className={view.name === 'bills' || view.name === 'return' || (view.name === 'bill' && !view.bill) ? 'active' : ''} onClick={() => setView({ name: 'bills' })}><span aria-hidden="true">▣</span>All bills</button>
+          {owner && <button type="button" className={view.name === 'staff' ? 'active' : ''} onClick={() => setView({ name: 'staff' })}><span aria-hidden="true">♙</span>User management</button>}
+          <button type="button" onClick={() => void authClient.signOut()}>Sign out</button>{owner && <><div className="app-nav-label">Data tools</div>
           <button type="button" className={view.name === 'import' && view.kind === 'inventory' ? 'active' : ''} onClick={() => setView({ name: 'import', kind: 'inventory' })}><span aria-hidden="true">⇧</span>Import inventory</button>
-          <button type="button" className={view.name === 'import' && view.kind === 'sales' ? 'active' : ''} onClick={() => setView({ name: 'import', kind: 'sales' })}><span aria-hidden="true">⇧</span>Import sales</button>
+          <button type="button" className={view.name === 'import' && view.kind === 'sales' ? 'active' : ''} onClick={() => setView({ name: 'import', kind: 'sales' })}><span aria-hidden="true">⇧</span>Import sales</button></>}
         </nav>
       </aside>
       <main className="app-main">

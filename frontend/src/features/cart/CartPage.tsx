@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, HttpError } from '../../api/client'
 import type { Bill, CartArticle, CustomerSummary, Lookups, PaymentMode } from '../../api/types'
 import { amount, rupees } from '../../money'
 import { useCart } from './CartContext'
+import { useShopAccess } from '../../ShopAccess'
 
 const PAYMENT_MODES: PaymentMode[] = ['CASH', 'UPI', 'CARD']
 
@@ -37,16 +38,21 @@ type Props = {
  */
 export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
   const cart = useCart()
+  const staff = useShopAccess()
+  const submitLock = useRef(false)
+  const [checkedKey, setCheckedKey] = useState('')
+  const [retry, setRetry] = useState(0)
 
   const [articles, setArticles] = useState<CartArticle[] | null>(null)
   const [lookups, setLookups] = useState<Lookups | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [checkoutError, setCheckoutError] = useState<string | null>(null)
 
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
   const [discountInput, setDiscountInput] = useState('')
   const [paymentMode, setPaymentMode] = useState<PaymentMode>(() => (localStorage.getItem(PAYMENT_STORAGE_KEY) as PaymentMode | null) ?? 'CASH')
-  const [staffId, setStaffId] = useState(() => localStorage.getItem(STAFF_STORAGE_KEY) ?? '')
+  const [staffId, setStaffId] = useState(() => staff.role === 'CASHIER' ? String(staff.id) : localStorage.getItem(STAFF_STORAGE_KEY) ?? String(staff.id))
   const [customerMatches, setCustomerMatches] = useState<CustomerSummary[]>([])
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerSummary | null>(null)
   const [customerLookupStatus, setCustomerLookupStatus] = useState<CustomerLookupStatus>('idle')
@@ -99,13 +105,14 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
   }, [customerPhone])
 
   useEffect(() => {
-    if (cart.lines.length === 0) { setArticles([]); return }
+    if (cart.lines.length === 0) { setArticles([]); setCheckedKey(idKey); return }
+    setCheckedKey('')
     let cancelled = false
     api.priceCheck(cart.lines.map(l => l.variantId))
-      .then(found => { if (!cancelled) { setArticles(found); setError(null) } })
+      .then(found => { if (!cancelled) { setArticles(found); setCheckedKey(idKey); setError(null) } })
       .catch((e: Error) => { if (!cancelled) setError(e.message) })
     return () => { cancelled = true }
-  }, [idKey])
+  }, [idKey, retry])
 
   const byId = useMemo(
     () => new Map((articles ?? []).map(a => [a.variantId, a])),
@@ -127,7 +134,7 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
         unitPrice,
         lineTotal: unitPrice * line.qty,
         lineCost: article.avgCost * line.qty,
-        short: line.qty > article.qtyOnHand,
+        short: line.qty > article.qtyOnHand || article.status !== 'ACTIVE',
         belowCost: unitPrice < article.avgCost,
       }
     })
@@ -147,18 +154,25 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
   const roundOff = total - Math.floor(total / ROUND_TO) * ROUND_TO
   const anyShort = rows.some(r => r.short)
   const discountTooBig = discount > subtotal
+  const invalidPrice = rows.some(row => !Number.isFinite(row.unitPrice) || row.unitPrice < 0 || !Number.isInteger(row.line.qty) || row.line.qty <= 0)
+  const invalidDiscount = discountInput !== '' && (!Number.isFinite(typedDiscount) || typedDiscount < 0)
 
   const blocker =
-    rows.length === 0 ? 'Add something to the cart first.'
+    checkedKey !== idKey ? 'Check current article prices and stock before billing.'
+      : orphans.length ? 'Remove unavailable articles before billing.'
+      : rows.length === 0 ? 'Add something to the cart first.'
+      : invalidPrice || invalidDiscount ? 'Enter valid prices, quantities and discounts.'
       : anyShort ? 'One line is asking for more than is on the shelf. Fix the quantity first.'
         : discountTooBig ? 'The discount is larger than the bill.'
           : !staffId ? 'Choose who is billing this.'
             : null
 
   async function completeSale() {
-    if (blocker || submitting) return
+    if (blocker || submitLock.current) return
+    if (profit < 0 && !window.confirm('This bill loses ' + rupees(-profit) + '. Complete the sale?')) return
+    submitLock.current = true
     setSubmitting(true)
-    setError(null)
+    setCheckoutError(null)
     try {
       const bill = await api.checkout({
         lines: rows.map(r => ({
@@ -179,23 +193,24 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
       onBilled(bill)
     } catch (e) {
       const message = e instanceof HttpError ? e.message : (e as Error).message
-      setError(message)
+      setCheckoutError(message)
       // Whatever went wrong, the shelf is the thing most likely to have moved.
-      api.priceCheck(cart.lines.map(l => l.variantId)).then(setArticles).catch(() => {})
+      setCheckedKey('')
+      setRetry(value => value + 1)
       setSubmitting(false)
-    }
+    } finally { submitLock.current = false }
   }
 
   return (
-    <div className="page">
+    <div className="page sales-cart-page">
       <header className="page-head cart-head">
         <button type="button" className="link self-start" onClick={onBack}>
           &larr; Dashboard
         </button>
         <div className="list-head">
-          <h1>Cart</h1>
+          <h1>Sales cart</h1>
           {cart.count > 0 && (
-            <button type="button" className="ghost" onClick={cart.clear}>
+            <button type="button" className="ghost" onClick={() => { if (window.confirm('Remove all items from the cart?')) cart.clear() }}>
               Empty the cart
             </button>
           )}
@@ -206,7 +221,8 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
         </p>
       </header>
 
-      {error && <div className="banner err">{error}</div>}
+      {error && <div className="banner err" role="alert">{error} <button className="link" onClick={() => setRetry(n => n + 1)}>Refresh prices</button></div>}
+      {checkoutError && <div className="banner err" role="alert">{checkoutError}</div>}
 
       {orphans.length > 0 && (
         <div className="banner err">
@@ -237,6 +253,8 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
           )
           : (
             <>
+              <div className="cart-workspace">
+              <div className="cart-main">
               <section className="card">
                 <div className="list-head">
                   <h2 className="section-title">
@@ -280,6 +298,7 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
                           <button
                             type="button"
                             aria-label="One fewer"
+                            disabled={r.line.qty <= 1 || submitting}
                             onClick={() => cart.setQty(r.article.variantId, r.line.qty - 1)}
                           >
                             &minus;
@@ -387,7 +406,8 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
                 <label className="inline-check whatsapp-consent"><input type="checkbox" checked={whatsappOptIn} onChange={e => setWhatsappOptIn(e.target.checked)} /> Customer agrees to receive bill copies on WhatsApp</label>
               </section>
 
-              <section className="card bill-card">
+              </div>
+              <section className="card bill-card checkout-summary">
                 <h2 className="section-title">The bill</h2>
 
                 <table className="costing">
@@ -454,7 +474,7 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
                 <div className="grid">
                   <label className="field">
                     <span>Billed by</span>
-                    <select value={staffId} onChange={e => { setStaffId(e.target.value); localStorage.setItem(STAFF_STORAGE_KEY, e.target.value) }}>
+                    <select value={staffId} disabled={staff.role === 'CASHIER'} onChange={e => { setStaffId(e.target.value); localStorage.setItem(STAFF_STORAGE_KEY, e.target.value) }}>
                       <option value="">Choose&hellip;</option>
                       {lookups?.staff.map(s => (
                         <option key={s.id} value={s.id}>{s.name}</option>
@@ -471,7 +491,7 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
                   </label>
                 </div>
 
-                <div className="actions checkout-actions">
+                <div className="actions checkout-actions form-save-bar">
                   <button
                     type="button"
                     className="primary big"
@@ -483,6 +503,7 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
                   {blocker && <span className="muted small">{blocker}</span>}
                 </div>
               </section>
+              </div>
             </>
           )}
     </div>

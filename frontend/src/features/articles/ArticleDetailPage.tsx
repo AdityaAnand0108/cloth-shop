@@ -1,3 +1,4 @@
+import { useShopAccess } from '../../ShopAccess'
 import { useToast } from '../../ToastContext'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
@@ -38,6 +39,7 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveS
   onReceiveStock: (variantId: number) => void
   onEdit: (variantId: number) => void
 }) {
+  const owner = useShopAccess().role === 'OWNER'
   const notify = useToast()
   const [detail, setDetail] = useState<ArticleDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -173,10 +175,10 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveS
           <h2 className="section-title">Identify this article</h2>
           <p><strong>{d.articleCode}</strong> · {d.colour} · {d.size}</p>
           <p className="muted small">The photo is shared by all sizes of this colour.</p>
-          <label className="field"><span>{d.photoUrl ? 'Replace photo' : 'Add photo'}</span>
+          {owner && <><label className="field"><span>{d.photoUrl ? 'Replace photo' : 'Add photo'}</span>
             <input type="file" accept="image/jpeg,image/png" disabled={actionBusy} onChange={event => { void changePhoto(event.target.files?.[0]); event.target.value = '' }} />
           </label>
-          {d.photoUrl && <button type="button" className="ghost small-btn" disabled={actionBusy} onClick={() => { if (window.confirm('Remove this colour photo from all sizes?')) void removePhoto() }}>Remove photo</button>}
+          {d.photoUrl && <button type="button" className="ghost small-btn" disabled={actionBusy} onClick={() => { if (window.confirm('Remove this colour photo from all sizes?')) void removePhoto() }}>Remove photo</button>}</>}
         </div>
       </section>
 
@@ -313,12 +315,12 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveS
           <Stat label="Profit if it all sells" value={rupees(stockAtRetail - stockAtCost)} tone="ok" />
           {d.reorderLevel > 0 && <Stat label="Reorder level" value={`${qty(d.reorderLevel)} pcs`} />}
         </div>
-        <div className="reorder-editor">
+        {owner && <div className="reorder-editor">
           <label className="field"><span>Low-stock alert at</span><input type="number" min="0" step="1" value={reorderLevelInput} onChange={e => setReorderLevelInput(e.target.value)} /></label>
           <button type="button" disabled={savingReorderLevel} onClick={() => void saveReorderLevel()}>{savingReorderLevel ? 'Saving…' : 'Save alert'}</button>
           {reorderMessage && <span className="muted small">{reorderMessage}</span>}
           <p className="muted small">Set zero to turn the alert off. This variant appears on the dashboard when stock reaches the threshold.</p>
-        </div>
+        </div>}
       </section>
 
       <section className="card">

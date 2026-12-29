@@ -1,3 +1,4 @@
+import { useShopAccess } from '../../ShopAccess'
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { Bill } from '../../api/types'
@@ -24,6 +25,7 @@ type Props = {
  * price with it.
  */
 export function BillPage({ bill: given, billId, onNewSale, onBack, onReturn }: Props) {
+  const owner = useShopAccess().role === 'OWNER'
   const [bill, setBill] = useState<Bill | null>(given ?? null)
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -69,7 +71,7 @@ export function BillPage({ bill: given, billId, onNewSale, onBack, onReturn }: P
         <button type="button" className="link" onClick={onBack}>&larr; Dashboard</button>
         <div className="actions">
           <button type="button" onClick={() => window.print()}>Print bill</button>
-          {b.status === 'COMPLETED' && <button type="button" onClick={() => {
+          {owner && b.status === 'COMPLETED' && <button type="button" onClick={() => {
             setPriceDrafts(Object.fromEntries(b.lines.map(line => [line.id, String(line.unitPrice)])))
             setTotalDraft(String(b.total))
             setEditingPrices(true); setActionError(null)

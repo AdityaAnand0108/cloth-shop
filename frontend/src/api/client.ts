@@ -33,7 +33,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   })
 
   if (!res.ok) {
-    if (res.status === 401 || res.status === 403) window.dispatchEvent(new Event('shop-access-denied'))
+    if (res.status === 401 || (res.status === 403 && path === '/staff/me')) window.dispatchEvent(new Event('shop-access-denied'))
     let body: ApiError
     try {
       body = await res.json()
@@ -51,6 +51,11 @@ export function clearLookupCache() { lookupCache = undefined }
 window.addEventListener('shop-access-denied', clearLookupCache)
 
 export const api = {
+  currentStaff: () => request<import('./types').CurrentStaff>('/staff/me'),
+  staffAccounts: () => request<import('./types').StaffAccount[]>('/staff/users'),
+  linkStaffAccount: (body: { name: string; email: string; role: import('./types').StaffRole; subject: string }) =>
+    request<import('./types').StaffAccount>('/staff/users', { method: 'POST', body: JSON.stringify(body) })
+      .then(value => { clearLookupCache(); return value }),
   lookups: () => {
     if (lookupCache && lookupCache.expires > Date.now()) return lookupCache.value
     const value = request<Lookups>('/lookups').catch(error => { if (lookupCache?.value === value) clearLookupCache(); throw error })

@@ -5,7 +5,7 @@ import { qty, rupees, dateTime } from '../../money'
 
 const PAGE_SIZE = 50
 
-export function BillsPage({ onBack, onOpenBill, initialFrom, initialTo }: { onBack: () => void; onOpenBill: (billId: number) => void; initialFrom?: string; initialTo?: string }) {
+export function BillsPage({ onBack, onOpenBill, onReturn, initialFrom, initialTo }: { onBack: () => void; onOpenBill: (billId: number) => void; onReturn: (billId: number) => void; initialFrom?: string; initialTo?: string }) {
   const [query, setQuery] = useState('')
   const [from, setFrom] = useState(initialFrom ?? '')
   const [to, setTo] = useState(initialTo ?? '')
@@ -50,7 +50,7 @@ export function BillsPage({ onBack, onOpenBill, initialFrom, initialTo }: { onBa
               <td>{bill.paymentMode}</td>
               <td>{bill.whatsappStatus === 'SENT' ? <span className="tag ok">Sent</span> : <span className="tag muted-tag">Not sent</span>}</td>
               <td className="r num">{rupees(bill.total)}{bill.profitEstimated && <small className="warn block">Estimated cost</small>}</td>
-              <td className="r"><button type="button" className="ghost small-btn" onClick={() => onOpenBill(bill.id)}>Open</button></td>
+              <td className="r"><div className="row-actions"><button type="button" className="ghost small-btn" onClick={() => onOpenBill(bill.id)}>Open</button><button type="button" className="ghost small-btn" onClick={() => onReturn(bill.id)}>Return / exchange</button></div></td>
             </tr>)}</tbody>
           </table></div>
         )}

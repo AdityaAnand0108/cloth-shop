@@ -1405,3 +1405,39 @@ button.dashboard-kpi:hover { border-color: #9fc4f4; background: #f1f7ff; }
 .catalogue-group-variants .code-link { display: grid; text-align: left; }
 .catalogue-group-variants small { overflow-wrap: anywhere; font-size: 10px; }
 .catalogue-group-grid .catalogue-photo { max-height: 180px; }
+
+.return-flow > .section-title, .return-step { margin-top: 20px; }
+.return-settlement { margin: 18px 0; background: var(--accent-soft); }
+.return-settlement .stats { gap: 18px; }
+.return-settlement strong { margin-top: 5px; font-size: 1.3rem; }
+.exchange-picker input { min-width: 0; width: 100%; }
+@media (max-width: 700px) {
+  .return-table { min-width: 650px; }
+  .exchange-line { grid-template-columns: minmax(110px, 1fr) 1fr; }
+  .exchange-line > span { grid-column: 1 / -1; }
+  .exchange-line > button { grid-column: 1 / -1; justify-self: end; }
+}
+
+.return-table td:first-child small { display: block; margin-top: 4px; }
+.return-table td:first-child strong { display: block; }
+.cart-workspace, .cart-main { display: grid; gap: 18px; min-width: 0; }
+.cart-workspace { align-items: start; }
+.cart-workspace .card { min-width: 0; }
+.checkout-summary .grid { grid-template-columns: 1fr; }
+@media (min-width: 1300px) {
+  .cart-workspace { grid-template-columns: minmax(0, 1.5fr) minmax(340px, 1fr); }
+  .cart-workspace .cart-line { grid-template-columns: 1fr 1fr auto; gap: 12px; }
+  .cart-workspace .cart-line-what { grid-column: 1 / -1; padding-right: 40px; }
+  .cart-workspace .cart-line-total { align-self: end; }
+  .cart-workspace .cart-line > .icon-btn { position: absolute; right: 10px; top: 10px; }
+  .checkout-summary { position: sticky; top: 12px; }
+  .checkout-summary .checkout-actions .primary { width: 100%; }
+}
+
+.return-type { margin: 0; min-width: 0; }
+.return-type .segmented { width: 100%; display: flex; }
+.return-type .seg { flex: 1; padding-inline: 8px; }
+.exchange-picker .exchange-match { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 12px; align-items: center; text-align: left; }
+.exchange-match .catalogue-photo { width: 52px; height: 52px; border-radius: 6px; }
+.exchange-match span { min-width: 0; }
+.exchange-match small { display: block; }
