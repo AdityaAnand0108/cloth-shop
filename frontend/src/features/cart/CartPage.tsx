@@ -59,6 +59,13 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
   const [whatsappOptIn, setWhatsappOptIn] = useState(false)
   const [note, setNote] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [showFinancials, setShowFinancials] = useState(false)
+  const [customerView, setCustomerView] = useState(false)
+  const customerDialog = useRef<HTMLDialogElement>(null)
+
+  useEffect(() => {
+    if (customerView) customerDialog.current?.showModal()
+  }, [customerView])
 
   // Only the SET of articles matters here. Changing a quantity must not cost a round
   // trip, but adding a garment must.
@@ -201,6 +208,62 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
     } finally { submitLock.current = false }
   }
 
+  const canPreview = checkedKey === idKey && rows.length > 0 && !orphans.length
+    && !anyShort && !invalidPrice && !invalidDiscount && !discountTooBig && !submitting
+
+  if (customerView) {
+    return (
+      <dialog
+        ref={customerDialog}
+        className="customer-cart-view"
+        aria-labelledby="customer-cart-title"
+        onCancel={event => event.preventDefault()}
+      >
+        <div className="customer-cart-content">
+          <header className="customer-cart-header">
+            <div>
+              <span className="customer-cart-brand">BFlex</span>
+              <h1 id="customer-cart-title">Your shopping summary</h1>
+              <p className="muted">Review your items and total.</p>
+            </div>
+            <button type="button" className="ghost" onClick={() => {
+              setShowFinancials(false)
+              setCustomerView(false)
+            }}>Back to checkout</button>
+          </header>
+          <div className="customer-cart-workspace">
+            <section className="card customer-cart-items" aria-label="Shopping items">
+              <h2 className="section-title">Items <span className="count">{cart.count}</span></h2>
+              {rows.map(r => (
+                <article className="customer-cart-line" key={r.article.variantId}>
+                  <div className="customer-cart-product">
+                    <strong>{r.article.displayName}</strong>
+                    <span className="muted small">{r.article.colour} · Size {r.article.size}</span>
+                  </div>
+                  <div><span className="mini-label">Qty</span><strong>{r.line.qty}</strong></div>
+                  <div><span className="mini-label">Price each</span><strong>{rupees(r.unitPrice)}</strong></div>
+                  <div><span className="mini-label">Amount</span><strong>{rupees(r.lineTotal)}</strong></div>
+                </article>
+              ))}
+            </section>
+            <section className="card customer-cart-total" aria-label="Order total">
+              <h2 className="section-title">Order total</h2>
+              <dl>
+                <div><dt>Subtotal</dt><dd>{rupees(subtotal)}</dd></div>
+                <div><dt>Discount</dt><dd>{rupees(discount)}</dd></div>
+              </dl>
+              <div className="customer-cart-pay">
+                <span>Total to pay</span>
+                <strong>{rupees(total)}</strong>
+              </div>
+              <p className="muted small">Thank you for shopping with us.</p>
+            </section>
+          </div>
+        </div>
+      </dialog>
+    )
+  }
+
   return (
     <div className="page sales-cart-page">
       <header className="page-head cart-head">
@@ -209,15 +272,20 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
         </button>
         <div className="list-head">
           <h1>Sales cart</h1>
-          {cart.count > 0 && (
-            <button type="button" className="ghost" onClick={() => { if (window.confirm('Remove all items from the cart?')) cart.clear() }}>
-              Empty the cart
+          {cart.count > 0 && <div className="cart-header-actions">
+            <button type="button" className="ghost" aria-pressed={showFinancials}
+              onClick={() => setShowFinancials(value => !value)}>
+              {showFinancials ? 'Hide margins' : 'Show margins'}
             </button>
-          )}
+            <button type="button" className="primary" disabled={!canPreview}
+              onClick={() => setCustomerView(true)}>Customer view</button>
+            <button type="button" className="ghost" onClick={() => { if (window.confirm('Remove all items from the cart?')) cart.clear() }}>
+              Empty cart
+            </button>
+          </div>}
         </div>
         <p className="muted">
-          Every price here can be typed over. What each piece cost you is shown
-          alongside, so you know how far down you can go.
+          Adjust quantities and prices, then review the total before completing the sale.
         </p>
       </header>
 
@@ -305,6 +373,7 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
                           </button>
                           <input
                             type="number" min="1" step="1" inputMode="numeric"
+                            aria-label={`Quantity for ${r.article.articleCode}`}
                             value={r.line.qty}
                             onChange={e => cart.setQty(
                               r.article.variantId, Math.max(1, Math.floor(Number(e.target.value) || 1)))}
@@ -325,25 +394,26 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
                         <input
                           className="num"
                           type="number" min="0" step="1" inputMode="decimal"
+                          aria-label={`Selling price for ${r.article.articleCode}`}
                           value={r.line.price === null ? '' : r.line.price}
                           placeholder={amount(r.article.sellingPrice)}
                           onChange={e => cart.setPrice(
                             r.article.variantId,
                             e.target.value === '' ? null : Number(e.target.value))}
                         />
-                        <PriceNote
+                        {showFinancials && <PriceNote
                           unitPrice={r.unitPrice}
                           listPrice={r.article.sellingPrice}
                           cost={r.article.avgCost}
-                        />
+                        />}
                       </div>
 
                       <div className="cart-line-total">
                         <span className="mini-label">Line total</span>
                         <strong className="num">{rupees(r.lineTotal)}</strong>
-                        <span className="cart-line-margin">
+                        {showFinancials && <span className="cart-line-margin">
                           you make {rupees(r.lineTotal - r.lineCost)}
-                        </span>
+                        </span>}
                       </div>
 
                       <button
@@ -369,8 +439,7 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
               <section className="card">
                 <h2 className="section-title">Customer</h2>
                 <p className="muted small">
-                  Optional, and worth the ten seconds: it is what lets you find this bill
-                  again when they come back to exchange something.
+                  Optional details help you find this bill for future exchanges.
                 </p>
                 <div className="grid">
                   <label className="field">
@@ -434,6 +503,7 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
                         <input
                           className="inline-price num"
                           type="number" min="0" step="1" inputMode="decimal"
+                          aria-label="Bill discount"
                           value={discountInput}
                           onChange={e => setDiscountInput(e.target.value)}
                           placeholder="0"
@@ -447,13 +517,13 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
                   </tbody>
                 </table>
 
-                <div className={`margin-strip ${profit >= 0 ? 'ok' : 'bad'}`}>
+                {showFinancials && <div className={`margin-strip ${profit >= 0 ? 'ok' : 'bad'}`}>
                   {profit >= 0
                     ? <>You make <strong>{rupees(profit)}</strong> on this bill
                       <em> {marginPct.toFixed(1)}% margin &middot; goods cost {rupees(costTotal)}</em></>
                     : <>This bill loses <strong>{rupees(-profit)}</strong>
                       <em> the goods cost {rupees(costTotal)}</em></>}
-                </div>
+                </div>}
 
                 <fieldset className="price-choice">
                   <legend>Paid by</legend>
@@ -463,6 +533,7 @@ export function CartPage({ onBack, onBrowse, onBilled, onOpenArticle }: Props) {
                         key={mode}
                         type="button"
                         className={paymentMode === mode ? 'seg on' : 'seg'}
+                        aria-pressed={paymentMode === mode}
                         onClick={() => { setPaymentMode(mode); localStorage.setItem(PAYMENT_STORAGE_KEY, mode) }}
                       >
                         {mode === 'CASH' ? 'Cash' : mode === 'UPI' ? 'UPI' : 'Card'}
