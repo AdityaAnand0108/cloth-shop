@@ -66,6 +66,8 @@ public class SaleReturnService {
             throw ApiException.badRequest("EXCHANGE_ITEMS_REQUIRED", "Add at least one replacement item for an exchange.");
         }
         Staff operator = staff.findById(request.staffId()).orElseThrow(() -> ApiException.notFound("Staff member"));
+        if (!operator.isActive()) throw ApiException.badRequest("INACTIVE_STAFF", "Choose an active staff member.");
+        if (request.refundPaymentMode() == null) throw ApiException.badRequest("PAYMENT_MODE_REQUIRED", "Choose how the refund or exchange will be settled.");
         String returnNo = "R-" + String.format("%06d", returns.nextReturnSequence());
         SaleReturn doc = new SaleReturn();
         doc.setReturnNo(returnNo);
@@ -84,6 +86,9 @@ public class SaleReturnService {
                 : original.getTotal().divide(original.getSubtotal(), 8, RoundingMode.HALF_UP);
         Location location = inventory.defaultLocation();
         for (ReturnLineRequest requested : request.lines()) {
+            if (requested.quantity().stripTrailingZeros().scale() > 0) {
+                throw ApiException.badRequest("INVALID_RETURN_QUANTITY", "Return quantities must be whole pieces.");
+            }
             if (!seen.add(requested.saleLineId())) {
                 throw ApiException.badRequest("DUPLICATE_RETURN_LINE", "Choose each original bill line once.");
             }

@@ -128,9 +128,9 @@ public class SaleService {
      */
     @Transactional
     public Bill checkout(CheckoutRequest request) {
-        String user = staff.findById(request.staffId())
-                .orElseThrow(() -> ApiException.notFound("Staff member"))
-                .getName();
+        var operator = staff.findById(request.staffId()).orElseThrow(() -> ApiException.notFound("Staff member"));
+        if (!operator.isActive()) throw ApiException.badRequest("INACTIVE_STAFF", "Choose an active staff member.");
+        String user = operator.getName();
 
         Location location = inventory.defaultLocation();
 

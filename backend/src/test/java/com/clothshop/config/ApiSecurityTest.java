@@ -33,12 +33,21 @@ class ApiSecurityTest {
  }
  @Test void activeOwnerPassesAuthorization() throws Exception {
   when(decoder.decode("valid")).thenReturn(Jwt.withTokenValue("valid").header("alg","EdDSA").subject("owner").expiresAt(Instant.now().plusSeconds(120)).build());
-  when(jdbc.queryForObject("select exists(select 1 from staff where auth_subject=? and active=true and role='OWNER')", Boolean.class, "owner")).thenReturn(true);
+  when(jdbc.query(eq("select role from staff where auth_subject=? and active=true"), any(org.springframework.jdbc.core.RowMapper.class), eq("owner"))).thenReturn(java.util.List.of("OWNER"));
   // A protected test endpoint verifies the complete security chain.
   mvc.perform(get("/api/v1/articles").header("Authorization","Bearer valid")).andExpect(status().isOk());
  }
  @Test void invalidTokensAreRejected() throws Exception {
   when(decoder.decode("invalid")).thenThrow(new BadJwtException("invalid"));
   mvc.perform(get("/api/v1/articles").header("Authorization","Bearer invalid")).andExpect(status().isUnauthorized());
+ }
+ @Test void cashierCannotManageUsersOrInventory() throws Exception {
+  when(decoder.decode("cashier")).thenReturn(Jwt.withTokenValue("cashier").header("alg","EdDSA").subject("cashier").expiresAt(Instant.now().plusSeconds(120)).build());
+  when(jdbc.query(eq("select role from staff where auth_subject=? and active=true"), any(org.springframework.jdbc.core.RowMapper.class), eq("cashier"))).thenReturn(java.util.List.of("CASHIER"));
+  mvc.perform(get("/api/v1/articles").header("Authorization","Bearer cashier")).andExpect(status().isOk());
+  mvc.perform(get("/api/v1/staff/users").header("Authorization","Bearer cashier")).andExpect(status().isForbidden());
+  mvc.perform(post("/api/v1/staff/users").header("Authorization","Bearer cashier")).andExpect(status().isForbidden());
+  mvc.perform(post("/api/v1/articles").header("Authorization","Bearer cashier")).andExpect(status().isForbidden());
+  mvc.perform(get("/api/v1/dashboard/report").header("Authorization","Bearer cashier")).andExpect(status().isForbidden());
  }
 }

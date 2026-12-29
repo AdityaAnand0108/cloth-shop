@@ -15,6 +15,11 @@ import com.clothshop.sales.dto.SaleDtos.WhatsAppConfirmationRequest;
 import com.clothshop.sales.service.SaleReturnService;
 import com.clothshop.sales.service.SaleService;
 import com.clothshop.platform.service.IdempotencyService;
+import com.clothshop.platform.repository.StaffRepository;
+import com.clothshop.common.ApiException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.http.HttpStatus;
 import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -43,11 +48,21 @@ public class SaleController {
     private final SaleService sales;
     private final IdempotencyService idempotency;
     private final SaleReturnService saleReturns;
+    private final StaffRepository staff;
 
-    public SaleController(SaleService sales, IdempotencyService idempotency, SaleReturnService saleReturns) {
+    public SaleController(SaleService sales, IdempotencyService idempotency, SaleReturnService saleReturns, StaffRepository staff) {
         this.sales = sales;
         this.idempotency = idempotency;
         this.saleReturns = saleReturns;
+        this.staff = staff;
+    }
+
+    private boolean cashier(Jwt jwt, Long staffId) {
+        var actor = staff.findByAuthSubjectAndActiveTrue(jwt.getSubject()).orElseThrow(() ->
+                new ApiException(HttpStatus.FORBIDDEN, "STAFF_REQUIRED", "Sign in with an active staff account."));
+        boolean cashier = "CASHIER".equals(actor.getRole());
+        if (cashier && !actor.getId().equals(staffId)) throw new ApiException(HttpStatus.FORBIDDEN, "STAFF_MISMATCH", "Record sales under your own staff account.");
+        return cashier;
     }
 
     @GetMapping
@@ -77,12 +92,11 @@ public class SaleController {
 
     @PostMapping("/{id}/returns")
     public ReturnResult processReturn(@PathVariable Long id, @Valid @RequestBody ReturnRequest request,
-                                      @RequestHeader(value = "Idempotency-Key", required = false) String key) {
-        return idempotency.replay(key, ReturnResult.class).orElseGet(() -> {
-            ReturnResult response = saleReturns.process(id, request);
-            idempotency.remember(key, "POST /api/v1/sales/" + id + "/returns", response);
-            return response;
-        });
+                                      @RequestHeader(value = "Idempotency-Key", required = false) String key,
+                                      @AuthenticationPrincipal Jwt jwt) {
+        cashier(jwt, request.staffId());
+        return idempotency.execute(key, "POST /api/v1/sales/" + id + "/returns", request, ReturnResult.class,
+                () -> saleReturns.process(id, request));
     }
 
     @GetMapping("/{id}/returnable")
@@ -107,13 +121,13 @@ public class SaleController {
      */
     @PostMapping
     public Bill checkout(@Valid @RequestBody CheckoutRequest request,
-                         @RequestHeader(value = "Idempotency-Key", required = false) String key) {
-
-        return idempotency.replay(key, Bill.class).orElseGet(() -> {
-            Bill bill = sales.checkout(request);
-            idempotency.remember(key, "POST /api/v1/sales", bill);
-            return bill;
-        });
+                         @RequestHeader(value = "Idempotency-Key", required = false) String key,
+                         @AuthenticationPrincipal Jwt jwt) {
+        if (cashier(jwt, request.staffId()) && (request.billNo() != null || request.createdAt() != null
+                || Boolean.FALSE.equals(request.affectInventory()) || request.lines().stream().anyMatch(line -> line.historicalUnitCost() != null))) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "HISTORICAL_SALE_FORBIDDEN", "Historical imports require owner access.");
+        }
+        return idempotency.execute(key, "POST /api/v1/sales", request, Bill.class, () -> sales.checkout(request));
     }
 
     /** One bill, for reprinting or for looking up what a customer was charged. */
