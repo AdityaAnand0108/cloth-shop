@@ -8,6 +8,12 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
+import java.util.function.Supplier;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import com.clothshop.common.ApiException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 /**
  * Makes a double-tapped "Add this inventory" button harmless.
@@ -20,10 +26,40 @@ public class IdempotencyService {
 
     private final IdempotencyRepository repo;
     private final ObjectMapper mapper;
+    private final JdbcTemplate jdbc;
 
-    public IdempotencyService(IdempotencyRepository repo, ObjectMapper mapper) {
+    public IdempotencyService(IdempotencyRepository repo, ObjectMapper mapper, JdbcTemplate jdbc) {
         this.repo = repo;
         this.mapper = mapper;
+        this.jdbc = jdbc;
+    }
+
+    /** Serialize retries and commit the result in the same transaction as the mutation. */
+    @Transactional
+    public <T> T execute(String key, String endpoint, Object request, Class<T> type, Supplier<T> action) {
+        if (key == null || key.isBlank()) return action.get();
+        if (key.length() > 80) throw ApiException.badRequest("INVALID_IDEMPOTENCY_KEY", "Request key is too long.");
+        String fingerprint;
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            digest.update(SecurityContextHolder.getContext().getAuthentication().getName().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            fingerprint = endpoint + ":" + HexFormat.of().formatHex(digest.digest(mapper.writeValueAsBytes(request)));
+        } catch (Exception e) { throw new IllegalStateException("Could not identify the purchase request", e); }
+        jdbc.query("select pg_advisory_xact_lock(hashtextextended(?, 0))", rs -> null, key);
+        var previous = repo.findById(key);
+        if (previous.isPresent()) {
+            if (!previous.get().getEndpoint().equals(fingerprint) && !previous.get().getEndpoint().equals(endpoint))
+                throw ApiException.conflict("IDEMPOTENCY_MISMATCH", "This request key belongs to a different purchase. Review the previously submitted purchase.", java.util.Map.of());
+            try { return mapper.readValue(previous.get().getResponseBody(), type); }
+            catch (Exception e) { throw new IllegalStateException("Could not read saved purchase response", e); }
+        }
+        T response = action.get();
+        try {
+            IdempotencyRecord record = new IdempotencyRecord();
+            record.setKey(key); record.setEndpoint(fingerprint); record.setStatusCode(200);
+            record.setResponseBody(mapper.writeValueAsString(response)); repo.save(record);
+        } catch (Exception e) { throw new IllegalStateException("Could not record purchase response", e); }
+        return response;
     }
 
     @Transactional(readOnly = true)

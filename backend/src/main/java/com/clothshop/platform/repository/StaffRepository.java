@@ -8,4 +8,6 @@ import java.util.List;
 public interface StaffRepository extends JpaRepository<Staff, Long> {
 
     List<Staff> findByActiveTrueOrderBySortOrderAsc();
+
+    java.util.Optional<Staff> findByAuthSubjectAndActiveTrue(String authSubject);
 }

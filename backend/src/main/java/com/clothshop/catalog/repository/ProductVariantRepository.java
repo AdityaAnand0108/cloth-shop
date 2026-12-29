@@ -1,6 +1,7 @@
 package com.clothshop.catalog.repository;
 
 import com.clothshop.catalog.domain.ProductVariant;
+import com.clothshop.catalog.dto.ArticleDtos.ArticleSummaryRow;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -14,6 +15,18 @@ import java.util.Optional;
 public interface ProductVariantRepository extends JpaRepository<ProductVariant, Long> {
 
     Optional<ProductVariant> findByArticleCode(String articleCode);
+    Optional<ProductVariant> findByProductIdAndColourIdAndSizeId(Long productId, Long colourId, Long sizeId);
+
+    @Query("""
+            select v from ProductVariant v join fetch v.product p
+              join fetch p.articleType join fetch p.brand join fetch p.material
+              join fetch v.colour join fetch v.size
+            where v.articleCode in :codes or (p.articleType.id = :typeId and p.brand.id = :brandId
+              and p.material.id = :materialId and v.colour.id in :colours and v.size.id in :sizes)
+            """)
+    List<ProductVariant> findPreviewCandidates(@Param("codes") Collection<String> codes,
+            @Param("typeId") Long typeId, @Param("brandId") Long brandId, @Param("materialId") Long materialId,
+            @Param("colours") Collection<Long> colours, @Param("sizes") Collection<Long> sizes);
 
     /** The detail screen, with every lookup it displays pulled in one round trip. */
     @Query("""
@@ -57,44 +70,4 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
             """)
     List<ProductVariant> findAllForSale(@Param("ids") Collection<Long> ids);
 
-    /**
-     * One query for the whole browse screen. Every filter is optional and a null one
-     * drops out of the predicate, so the five dropdowns narrow the result in the
-     * database rather than the browser. The fetch joins keep it a single round trip:
-     * the list renders names from five lookups without an N+1 behind it.
-     */
-    @Query(value = """
-            select v from ProductVariant v
-              join fetch v.product p
-              join fetch p.articleType
-              join fetch p.brand
-              join fetch p.material
-              join fetch v.colour
-              join fetch v.size
-            where (upper(v.articleCode) like upper(concat(:q, '%'))
-                or upper(p.displayName)  like upper(concat('%', :q, '%')))
-              and (:articleTypeId is null or p.articleType.id = :articleTypeId)
-              and (:brandId       is null or p.brand.id       = :brandId)
-              and (:materialId    is null or p.material.id    = :materialId)
-              and (:colourId      is null or v.colour.id      = :colourId)
-              and (:sizeId        is null or v.size.id        = :sizeId)
-            """,
-            countQuery = """
-            select count(v) from ProductVariant v
-              join v.product p
-            where (upper(v.articleCode) like upper(concat(:q, '%'))
-                or upper(p.displayName)  like upper(concat('%', :q, '%')))
-              and (:articleTypeId is null or p.articleType.id = :articleTypeId)
-              and (:brandId       is null or p.brand.id       = :brandId)
-              and (:materialId    is null or p.material.id    = :materialId)
-              and (:colourId      is null or v.colour.id      = :colourId)
-              and (:sizeId        is null or v.size.id        = :sizeId)
-            """)
-    Page<ProductVariant> search(@Param("q") String q,
-                                @Param("articleTypeId") Long articleTypeId,
-                                @Param("brandId") Long brandId,
-                                @Param("materialId") Long materialId,
-                                @Param("colourId") Long colourId,
-                                @Param("sizeId") Long sizeId,
-                                Pageable pageable);
 }

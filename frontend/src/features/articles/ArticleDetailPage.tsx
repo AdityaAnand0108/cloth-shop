@@ -1,3 +1,5 @@
+import { useShopAccess } from '../../ShopAccess'
+import { useToast } from '../../ToastContext'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import type { ArticleDetail } from '../../api/types'
@@ -30,18 +32,28 @@ const DISCOUNTS = [0, 5, 10, 15, 20, 25]
 
 type Note = { tone: 'ok' | 'warn' | 'info'; text: string }
 
-export function ArticleDetailPage({ variantId, onBack, onOpenArticle }: {
+export function ArticleDetailPage({ variantId, onBack, onOpenArticle, onReceiveStock, onEdit }: {
   variantId: number
   onBack: () => void
   onOpenArticle: (variantId: number) => void
+  onReceiveStock: (variantId: number) => void
+  onEdit: (variantId: number) => void
 }) {
+  const owner = useShopAccess().role === 'OWNER'
+  const notify = useToast()
   const [detail, setDetail] = useState<ArticleDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [reorderLevelInput, setReorderLevelInput] = useState('')
+  const [savingReorderLevel, setSavingReorderLevel] = useState(false)
+  const [reorderMessage, setReorderMessage] = useState<string | null>(null)
+  const [actionBusy, setActionBusy] = useState(false)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [archiveReason, setArchiveReason] = useState('')
 
   useEffect(() => {
     setDetail(null)
     setError(null)
-    api.article(variantId).then(setDetail).catch((e: Error) => setError(e.message))
+    api.article(variantId).then(d => { setDetail(d); setReorderLevelInput(String(d.reorderLevel)) }).catch((e: Error) => setError(e.message))
   }, [variantId])
 
   // What the customer is really asking when they ask for a discount.
@@ -61,6 +73,77 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle }: {
   const asking = Number(askingPrice)
   const askingValid = askingPrice !== '' && !Number.isNaN(asking) && asking > 0
   const askingProfit = asking - d.avgCost
+
+  async function saveReorderLevel() {
+    const level = Number(reorderLevelInput)
+    if (reorderLevelInput === '' || !Number.isFinite(level) || level < 0) {
+      setReorderMessage('Enter a threshold of zero or more.'); return
+    }
+    setSavingReorderLevel(true); setReorderMessage(null)
+    try {
+      const saved = await api.setReorderLevel(d.variantId, level)
+      setDetail(current => current ? { ...current, reorderLevel: saved.reorderLevel } : current)
+      setReorderMessage(saved.reorderLevel > 0 ? `Alert set at ${qty(saved.reorderLevel)} pieces.` : 'Low-stock alert turned off.')
+    } catch (e) { setReorderMessage(e instanceof Error ? e.message : 'Could not save the alert.') }
+    finally { setSavingReorderLevel(false) }
+  }
+
+  async function refreshArticle() {
+    const fresh = await api.article(variantId)
+    setDetail(fresh)
+  }
+
+  async function changePhoto(file: File | undefined) {
+    if (!file) return
+    setActionBusy(true)
+    try {
+      await api.uploadArticlePhoto(variantId, file)
+      await refreshArticle()
+      notify('ok', 'Photo saved for this colour and all its sizes.')
+    } catch (e) { notify('err', e instanceof Error ? e.message : 'Could not upload photo.') }
+    finally { setActionBusy(false) }
+  }
+
+  async function removePhoto() {
+    setActionBusy(true)
+    try {
+      await api.deleteArticlePhoto(variantId)
+      await refreshArticle()
+      notify('ok', 'Photo removed.')
+    } catch (e) { notify('err', e instanceof Error ? e.message : 'Could not remove photo.') }
+    finally { setActionBusy(false) }
+  }
+
+  async function setRestockPlan(awaiting: boolean) {
+    setActionBusy(true)
+    try {
+      await api.setAwaitingRestock(variantId, awaiting)
+      await refreshArticle()
+      notify('ok', awaiting ? 'This article will stay listed while awaiting restock.' : 'The 15-day sold-out rule is active.')
+    } catch (e) { notify('err', e instanceof Error ? e.message : 'Could not update the restock plan.') }
+    finally { setActionBusy(false) }
+  }
+
+  async function archiveArticle() {
+    setActionBusy(true)
+    try {
+      await api.archiveArticle(variantId, archiveReason.trim())
+      await refreshArticle()
+      setArchiveOpen(false); setArchiveReason('')
+      notify('ok', 'Article archived. Its code, sales, and stock history are retained.')
+    } catch (e) { notify('err', e instanceof Error ? e.message : 'Could not archive article.') }
+    finally { setActionBusy(false) }
+  }
+
+  async function restoreArticle() {
+    setActionBusy(true)
+    try {
+      await api.restoreArticle(variantId)
+      await refreshArticle()
+      notify('ok', 'Article restored and marked as awaiting restock.')
+    } catch (e) { notify('err', e instanceof Error ? e.message : 'Could not restore article.') }
+    finally { setActionBusy(false) }
+  }
 
   return (
     <Shell onBack={onBack}>
@@ -83,6 +166,22 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle }: {
         </div>
       </header>
 
+      <section className="card article-identity-card">
+        <div>
+          {d.photoUrl ? <img className="article-photo-large" src={d.photoUrl} alt={`${d.displayName} in ${d.colour}`} />
+            : <div className="article-photo-empty">No photo for {d.colour}</div>}
+        </div>
+        <div>
+          <h2 className="section-title">Identify this article</h2>
+          <p><strong>{d.articleCode}</strong> · {d.colour} · {d.size}</p>
+          <p className="muted small">The photo is shared by all sizes of this colour.</p>
+          {owner && <><label className="field"><span>{d.photoUrl ? 'Replace photo' : 'Add photo'}</span>
+            <input type="file" accept="image/jpeg,image/png" disabled={actionBusy} onChange={event => { void changePhoto(event.target.files?.[0]); event.target.value = '' }} />
+          </label>
+          {d.photoUrl && <button type="button" className="ghost small-btn" disabled={actionBusy} onClick={() => { if (window.confirm('Remove this colour photo from all sizes?')) void removePhoto() }}>Remove photo</button>}</>}
+        </div>
+      </section>
+
       <div className="sell-strip">
         <div className="sell-strip-price">
           <span className="stat-label">Selling price</span>
@@ -93,8 +192,36 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle }: {
             ? 'Nothing on the shelf'
             : `${qty(d.qtyOnHand)} on the shelf`}
         </span>
-        <AddToCartButton variantId={d.variantId} qtyOnHand={Number(d.qtyOnHand)} size="full" />
+        {d.status === 'ACTIVE' && <AddToCartButton variantId={d.variantId} qtyOnHand={Number(d.qtyOnHand)} size="full" />}
+        <button type="button" onClick={() => onReceiveStock(d.variantId)}>Receive stock</button>
+        <button type="button" onClick={() => onEdit(d.variantId)}>Edit article</button>
       </div>
+
+      <section className="card">
+        <h2 className="section-title">Catalogue status</h2>
+        {d.zeroSince && <p className="muted small">Sold out since {onDate(d.zeroSince)}. {d.awaitingRestock ? 'Kept for planned restock.' : 'Automatically archived after 15 days without stock.'}</p>}
+        {d.status === 'ARCHIVED' ? <>
+          <p>Archived {onDate(d.archivedAt)} · {d.archiveReason ?? 'No reason recorded'}</p>
+          <button type="button" disabled={actionBusy} onClick={() => void restoreArticle()}>Restore to catalogue</button>
+        </> : <div className="row-actions">
+          {d.qtyOnHand <= 0 && <label className="inline-check"><input type="checkbox" checked={d.awaitingRestock} disabled={actionBusy}
+            onChange={event => void setRestockPlan(event.target.checked)} /> Awaiting restock · keep listed</label>}
+          <button type="button" className="ghost" disabled={actionBusy || d.qtyOnHand > 0} onClick={() => setArchiveOpen(true)}>Archive article</button>
+          {d.qtyOnHand > 0 && <span className="muted small">Stock must reach zero before archiving.</span>}
+        </div>}
+      </section>
+
+      {archiveOpen && <div className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setArchiveOpen(false) }}>
+        <form className="modal" role="dialog" aria-modal="true" aria-labelledby="archive-title" onSubmit={event => { event.preventDefault(); void archiveArticle() }}>
+          <h2 id="archive-title">Archive this article?</h2>
+          {d.photoUrl && <img className="article-photo-preview" src={d.photoUrl} alt={`${d.displayName} in ${d.colour}`} />}
+          <p><strong>{d.articleCode}</strong> · {d.displayName} · {d.colour} · {d.size} · {qty(d.qtyOnHand)} in stock</p>
+          <p className="muted small">It will leave the current list. Its code, bills, returns, and stock history remain available.</p>
+          <label className="field"><span>Reason for archiving</span><input autoFocus required maxLength={255} value={archiveReason} onChange={event => setArchiveReason(event.target.value)} /></label>
+          <div className="actions"><button className="primary" disabled={actionBusy || !archiveReason.trim()} type="submit">{actionBusy ? 'Archiving…' : 'Archive article'}</button>
+            <button className="ghost" type="button" onClick={() => setArchiveOpen(false)}>Cancel</button></div>
+        </form>
+      </div>}
 
       {notes.length > 0 && (
         <div className="notes">
@@ -188,6 +315,12 @@ export function ArticleDetailPage({ variantId, onBack, onOpenArticle }: {
           <Stat label="Profit if it all sells" value={rupees(stockAtRetail - stockAtCost)} tone="ok" />
           {d.reorderLevel > 0 && <Stat label="Reorder level" value={`${qty(d.reorderLevel)} pcs`} />}
         </div>
+        {owner && <div className="reorder-editor">
+          <label className="field"><span>Low-stock alert at</span><input type="number" min="0" step="1" value={reorderLevelInput} onChange={e => setReorderLevelInput(e.target.value)} /></label>
+          <button type="button" disabled={savingReorderLevel} onClick={() => void saveReorderLevel()}>{savingReorderLevel ? 'Saving…' : 'Save alert'}</button>
+          {reorderMessage && <span className="muted small">{reorderMessage}</span>}
+          <p className="muted small">Set zero to turn the alert off. This variant appears on the dashboard when stock reaches the threshold.</p>
+        </div>}
       </section>
 
       <section className="card">

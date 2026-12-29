@@ -69,7 +69,9 @@ class CostingTest {
             qty = qty.add(bd("3"));
         }
         // True value tends to 133.33 as the opening 3 pieces are diluted.
-        assertThat(avg).isCloseTo(bd("133.0581"), org.assertj.core.api.Assertions.within(bd("0.0100")));
+        BigDecimal expected = bd("3").multiply(bd("100")).add(bd("120").multiply(bd("133.33")))
+                .divide(bd("123"), 4, java.math.RoundingMode.HALF_UP);
+        assertThat(avg).isCloseTo(expected, org.assertj.core.api.Assertions.within(bd("0.0100")));
     }
 
     @Test

@@ -1,5 +1,5 @@
 import {
-  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
+  createContext, useCallback, useContext, useEffect, useMemo, useState,
 } from 'react'
 
 /**
@@ -27,9 +27,9 @@ const STORAGE_KEY = 'bflex.cart.v1'
  * lid, a browser crash — none of them should mean asking someone to hand over their
  * armful of clothes again, so the cart is written to the browser on every change.
  */
-function load(): CartLine[] {
+function load(storageKey: string, owner: boolean): CartLine[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(storageKey) ?? (owner ? localStorage.getItem(STORAGE_KEY) : null)
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
@@ -66,19 +66,21 @@ const CartContext = createContext<CartApi | null>(null)
 const newKey = () =>
   crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`
 
-export function CartProvider({ children }: { children: React.ReactNode }) {
-  const [lines, setLines] = useState<CartLine[]>(load)
-  const [idempotencyKey, setIdempotencyKey] = useState(newKey)
-  const first = useRef(true)
+export function CartProvider({ children, userId, owner }: { children: React.ReactNode; userId: string; owner: boolean }) {
+  const storageKey = STORAGE_KEY + ":" + userId
+  const [lines, setLines] = useState<CartLine[]>(() => load(storageKey, owner))
+  const [idempotencyKey, setIdempotencyKey] = useState(() => {
+    try { return localStorage.getItem(storageKey + ':request') || newKey() }
+    catch { return newKey() }
+  })
 
   useEffect(() => {
-    // Skip the mount write, so an unreadable localStorage is not immediately
-    // overwritten with an empty cart the user never asked for.
-    if (first.current) { first.current = false; return }
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(lines))
+      localStorage.setItem(storageKey, JSON.stringify(lines))
+      localStorage.setItem(storageKey + ':request', idempotencyKey)
+      if (owner) localStorage.removeItem(STORAGE_KEY)
     } catch { /* out of quota or blocked — the cart still works for this session */ }
-  }, [lines])
+  }, [lines, idempotencyKey, storageKey, owner])
 
   const add = useCallback((variantId: number, qty = 1) => {
     setLines(current => {

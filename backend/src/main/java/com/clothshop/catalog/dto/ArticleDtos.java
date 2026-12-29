@@ -1,8 +1,13 @@
 package com.clothshop.catalog.dto;
 
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -60,6 +65,8 @@ public final class ArticleDtos {
     ) {
     }
 
+    public record BatchPreviewRequest(@NotEmpty @Size(max = 100) List<@Valid PreviewRequest> variants) {}
+
     public record PreviewResponse(
             String articleCode,
             boolean exists,
@@ -110,7 +117,9 @@ public final class ArticleDtos {
              * what you paid. This flag is the only real decision when stock is topped up.
              */
             boolean updateSellingPrice,
-            String note
+            String note,
+            String purchaseReference,
+            @DecimalMin(value = "0.00", message = "Reorder level cannot be negative") BigDecimal reorderLevel
     ) {
     }
 
@@ -127,6 +136,88 @@ public final class ArticleDtos {
     ) {
     }
 
+    /** One purchase can carry stock for several size variants of the same article. */
+    public record AddArticleBatchRequest(
+            @NotNull Long articleTypeId,
+            @NotNull Long brandId,
+            @NotNull Long materialId,
+            @NotNull @DecimalMin(value = "0.00", message = "Buying price cannot be negative") BigDecimal buyingPrice,
+            @NotNull @DecimalMin(value = "0.00", message = "Selling price cannot be negative") BigDecimal sellingPrice,
+            @NotNull(message = "Choose where this was bought from") Long wholesalerId,
+            @NotNull(message = "Choose who is adding this") Long staffId,
+            String note,
+            String purchaseReference,
+            @DecimalMin(value = "0.00", message = "Reorder level cannot be negative") BigDecimal reorderLevel,
+            @NotEmpty(message = "Enter a quantity for at least one size")
+            List<@Valid AddArticleBatchLine> sizes
+    ) {
+    }
+
+    public record AddArticleBatchLine(
+            @NotNull Long colourId,
+            @NotNull Long sizeId,
+            @NotNull @Positive(message = "Quantity must be at least 1") BigDecimal quantity,
+            @NotNull AddMode mode,
+            boolean updateSellingPrice
+    ) {
+    }
+
+    public record AddArticleBatchResponse(List<AddArticleResponse> items) {
+    }
+
+    public record InventoryReceiptRequest(
+            @NotNull Long wholesalerId,
+            @NotNull Long staffId,
+            String reference,
+            String note,
+            @NotEmpty List<@Valid InventoryReceiptLine> items
+    ) {}
+
+    public record InventoryReceiptLine(
+            Long variantId,
+            Long wholesalerId,
+            Long staffId,
+            Long articleTypeId,
+            Long brandId,
+            Long materialId,
+            Long colourId,
+            Long sizeId,
+            @NotNull @DecimalMin("0.00") BigDecimal buyingPrice,
+            @NotNull @DecimalMin("0.00") BigDecimal sellingPrice,
+            @NotNull @Positive BigDecimal quantity,
+            boolean updateSellingPrice,
+            @DecimalMin("0.00") BigDecimal reorderLevel,
+            String purchaseReference,
+            String note
+    ) {}
+
+    public record InventoryReceiptResponse(String reference, List<AddArticleResponse> items) {}
+
+    public record ReorderLevelRequest(@NotNull @DecimalMin("0.00") BigDecimal reorderLevel) {}
+
+    public record ArticleGroup(Long productId, String displayName, Long articleTypeId, String articleType,
+                               Long brandId, String brand, Long materialId, String material,
+                               boolean hasSales, List<EditableVariant> variants, List<ArticleChange> history) {}
+    public record EditableVariant(Long variantId, String articleCode, Long colourId, String colour, String colourHex,
+                                  Long sizeId, String size, BigDecimal avgCost, BigDecimal sellingPrice,
+                                  BigDecimal reorderLevel, BigDecimal qtyOnHand) {}
+    public record ArticleChange(Long id, Long variantId, String fieldName, String oldValue, String newValue,
+                                String reason, String changedBy, Instant changedAt) {}
+    public record UpdateArticleGroupRequest(@NotBlank @Size(max = 160) String displayName,
+                                            @NotNull Long articleTypeId, @NotNull Long brandId, @NotNull Long materialId,
+                                            @Size(max = 255) String reason,
+                                            @NotEmpty List<@Valid EditableVariantUpdate> variants) {}
+    public record EditableVariantUpdate(@NotNull Long variantId, @NotNull Long colourId, @NotNull Long sizeId,
+                                        @NotNull @DecimalMin("0.00") BigDecimal sellingPrice,
+                                        @NotNull @DecimalMin("0.00") BigDecimal reorderLevel) {}
+    public record StockAdjustmentRequest(@NotNull @DecimalMin("0.00") BigDecimal quantityOnHand,
+                                         @NotBlank @Size(max = 255) String reason) {}
+    public record StockAdjustmentResponse(BigDecimal qtyOnHand) {}
+    public record OwnerUseRequest(@NotNull @DecimalMin(value = "0.001") BigDecimal quantity,
+                                  @NotBlank @Pattern(regexp = "Aditya|Mahesh|Ashwini") String owner,
+                                  @Size(max = 255) String note) {}
+    public record OwnerUseResponse(BigDecimal qtyOnHand, BigDecimal unitCost, BigDecimal totalCost) {}
+
     // ---------- list ----------
 
     /**
@@ -139,17 +230,28 @@ public final class ArticleDtos {
             Long brandId,
             Long materialId,
             Long colourId,
-            Long sizeId
+            Long sizeId,
+            String view,
+            String stock,
+            String photo
     ) {
         /** Null and blank are the same thing to the query, so normalise once here. */
         public ArticleFilter {
             q = (q == null) ? "" : q.trim();
+            view = "ARCHIVED".equalsIgnoreCase(view) ? "ARCHIVED" : "ACTIVE";
+            stock = switch (stock == null ? "" : stock.toUpperCase(java.util.Locale.ROOT)) {
+                case "IN_STOCK", "OUT_OF_STOCK", "LOW_STOCK", "AWAITING_RESTOCK" -> stock.toUpperCase(java.util.Locale.ROOT);
+                default -> "ALL";
+            };
+            photo = "MISSING".equalsIgnoreCase(photo) ? "MISSING" : "ALL";
+            if (q.length() > 160) throw com.clothshop.common.ApiException.badRequest("SEARCH_LENGTH", "Search must be at most 160 characters.");
         }
     }
 
     public record ArticleListItem(
             Long variantId,
             String articleCode,
+            String displayName,
             String articleType,
             String brand,
             String material,
@@ -159,9 +261,30 @@ public final class ArticleDtos {
             BigDecimal avgCost,
             BigDecimal lastBuyingPrice,
             BigDecimal sellingPrice,
-            BigDecimal qtyOnHand
+            BigDecimal qtyOnHand,
+            String status,
+            String photoUrl,
+            BigDecimal reorderLevel,
+            boolean awaitingRestock,
+            Instant zeroSince,
+            Instant archivedAt,
+            Instant lastSaleAt,
+            Instant createdAt
     ) {
     }
+
+    public record ArticleSummaryRow(String size, Long colourId, String colour, String colourHex,
+                                    Long matching, Long inStock, BigDecimal units) {}
+
+    public record ArticleColourSummary(Long id, String name, String hex) {}
+
+    public record ArticleSearchSummary(
+            long matchingVariants,
+            long inStockVariants,
+            BigDecimal unitsOnHand,
+            List<String> sizes,
+            List<ArticleColourSummary> colours
+    ) {}
 
     // ---------- detail ----------
 
@@ -185,6 +308,11 @@ public final class ArticleDtos {
             String hsnCode,
             String status,
             Instant createdAt,
+            Instant zeroSince,
+            boolean awaitingRestock,
+            Instant archivedAt,
+            String archiveReason,
+            String photoUrl,
 
             // what it cost and what it sells for
             BigDecimal avgCost,
